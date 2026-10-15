@@ -56,6 +56,7 @@ TalkTrack/
       diarizer.py                      # Speaker diarization (pyannote)
       chunk_embeddings.py              # One embedding pass per chunk, not per speaker (#133)
       voice_profiles.py                # Recognise named speakers across recordings (#128)
+      openvino_embeddings.py           # Speaker-embedding network on an Intel GPU (#135)
     ai/
       __init__.py                      # Package init
       provider.py                      # AIProvider base class
@@ -127,6 +128,7 @@ TalkTrack/
     test_chunk_embeddings.py           # Per-chunk embeddings equal pyannote's per-speaker loop
     test_voice_profiles.py             # Voice profile matching, training and store tests
     test_voice_profiles_integration.py # Voice profiles wired into worker, panel, MainWindow
+    test_openvino_embeddings.py        # Embedding trunk on the Intel GPU + CPU fallback (#135)
     test_system_monitor_start.py       # Test Mic monitor construction regression (#79)
     test_transcript_preview.py         # Transcript shown while diarization runs (#134)
   resources/
@@ -152,7 +154,7 @@ TalkTrack/
 - Dual audio capture: microphone (your voice) + system/app audio
 - **Dual microphone support:** optionally use 2 mics simultaneously (e.g., desk mic + headset), mixed into one track
 - Auto-transcribes after recording stops using Faster-Whisper
-- **Intel GPU transcription (opt-in, Settings > Transcription > Compute Device):** runs Whisper on the integrated GPU through OpenVINO GenAI (installed on demand), several times faster than the CPU on Core Ultra laptops; falls back to the CPU when unavailable
+- **Intel GPU transcription (opt-in, Settings > Transcription > Compute Device):** runs Whisper on the integrated GPU through OpenVINO GenAI (installed on demand), several times faster than the CPU on Core Ultra laptops, and pyannote's speaker-embedding network with it (#135); falls back to the CPU when unavailable
 - Speaker diarization with two modes:
   - Simple mode (no setup): labels "You" vs "Remote" based on mic vs system channels
   - Full diarization (pyannote.audio): identifies individual speakers
