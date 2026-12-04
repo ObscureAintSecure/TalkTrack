@@ -1,9 +1,9 @@
-"""Transcribe a recording while it is being recorded, on the Intel GPU (#139).
+"""Transcribe a recording while it is being recorded (#139, #158).
 
-Opt-in (``transcription.live``) and only with the ``intel_gpu`` device, which
-transcribes several times faster than real time. Without it, a 31-minute
-meeting waited 4 minutes after Stop for its transcript; with it, only the
-speech since the last finished batch is left.
+Opt-in (``transcription.live``) and requires a GPU device (Intel GPU or
+CUDA) that transcribes several times faster than real time.  Without it, a
+31-minute meeting waited 4 minutes after Stop for its transcript; with it,
+only the speech since the last finished batch is left.
 
 Nothing here touches audio capture. The worker reads the track files that
 ``ChunkWriter`` already streams to disk (their WAV headers are refreshed every
@@ -103,10 +103,10 @@ class LiveState:
 class LiveSession:
     """Incremental transcription over a growing 16 kHz mix (no Qt, testable)."""
 
-    def __init__(self, pipeline, language=None, normalize=True,
+    def __init__(self, decode_fn, language=None, normalize=True,
                  settle_seconds=SETTLE_SECONDS, min_batch_seconds=MIN_BATCH_SECONDS,
                  max_batch_seconds=ovw.MAX_BATCH_SECONDS):
-        self.pipeline = pipeline
+        self.decode_fn = decode_fn
         # combined_audio.wav is peak-normalized only when it mixes two tracks;
         # a lone track is copied verbatim, so live audio follows suit.
         self.normalize = normalize
@@ -175,7 +175,7 @@ class LiveSession:
                 # Not consumed: the audio stays for the next step or finish.
                 consumed = batch[0][0]
                 break
-            result = ovw.decode_batch(self.pipeline, audio, batch, self.token)
+            result = self.decode_fn(audio, batch, self.token)
             if self.token is None and result.language:
                 self.token = ovw.language_token(result.language)
                 self.state.language = result.language
@@ -208,12 +208,13 @@ class LiveTranscriptionWorker(QThread):
     fallback = pyqtSignal(str)
 
     def __init__(self, mic_paths, system_path, model_size, language=None,
-                 poll_seconds=POLL_SECONDS):
+                 device="intel_gpu", poll_seconds=POLL_SECONDS):
         super().__init__()
         self.mic_paths = list(mic_paths)
         self.system_path = system_path
         self.model_size = model_size
         self.language = language
+        self.device = device
         self.poll_seconds = poll_seconds
         self.failed = None            # why live transcription gave up, if it did
         self._wake = threading.Event()
@@ -263,15 +264,25 @@ class LiveTranscriptionWorker(QThread):
             return
         self._finish(session)
 
+    def _build_decode_fn(self):
+        """Return a (audio, batch, token) -> BatchResult callable for the configured device."""
+        if self.device == "intel_gpu":
+            pipeline = ovw.get_pipeline(self.model_size)
+            return lambda audio, batch, token: ovw.decode_batch(pipeline, audio, batch, token)
+        from app.transcription.transcriber import _get_model, resolve_device, decode_batch_fw
+        device, compute_type = resolve_device(self.device)
+        model = _get_model(self.model_size, device, compute_type)
+        return lambda audio, batch, token: decode_batch_fw(model, audio, batch, token)
+
     def _follow_recording(self):
         """Transcribe settled speech until Stop. Returns the session, or None if it failed."""
         try:
-            pipeline = ovw.get_pipeline(self.model_size)
+            decode_fn = self._build_decode_fn()
             mixer = LiveMixer(
                 [TrackFollower(p) for p in self.mic_paths],
                 TrackFollower(self.system_path) if self.system_path else None,
             )
-            session = LiveSession(pipeline, self.language,
+            session = LiveSession(decode_fn, self.language,
                                   normalize=bool(self.mic_paths and self.system_path))
             while True:
                 self._wake.wait(self.poll_seconds)
@@ -299,7 +310,8 @@ class LiveTranscriptionWorker(QThread):
     def _finish(self, session):
         try:
             from faster_whisper import decode_audio
-            self.progress.emit("Transcribing the end of the recording (Intel GPU)...")
+            device_label = "Intel GPU" if self.device == "intel_gpu" else "GPU"
+            self.progress.emit(f"Transcribing the end of the recording ({device_label})...")
             audio = decode_audio(self._final_audio_path, sampling_rate=SAMPLE_RATE)
             session.finish(audio[session.state.done_until:],
                            should_stop=lambda: self._cancelled)

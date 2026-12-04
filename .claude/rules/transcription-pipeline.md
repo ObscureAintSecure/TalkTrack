@@ -192,8 +192,8 @@ at cosine ≥ 0.99999.
 
 ## Transcribing while recording (#139)
 
-`transcription.live` (default off, `intel_gpu` only, and only with auto-transcribe) starts a
-`LiveTranscriptionWorker` when recording starts. It reads the track files as `ChunkWriter`
+`transcription.live` (default off, GPU only (`intel_gpu` or `cuda`), and only with
+auto-transcribe) starts a `LiveTranscriptionWorker` when recording starts. It reads the track files as `ChunkWriter`
 writes them (see audio-pipeline rules), transcribes settled speech, and at Stop finishes from the
 final combined file. A 7.4-minute meeting had its transcript 7.8 s after Stop instead of 60 s.
 
@@ -211,8 +211,13 @@ final combined file. A 7.4-minute meeting had its transcript 7.8 s after Stop in
 - **Every path that ends a recording ends its worker.** STOPPING → `stop_reading()` (before files
   close); discarded or not auto-transcribed → `cancel()`; app exit → `_shutdown_workers` cancels
   and waits.
-- **`openvino_whisper._GENERATE_LOCK`** serializes `generate()` on the shared pipeline: a live
-  recording and the queue's job can both be transcribing.
+- **`openvino_whisper._GENERATE_LOCK`** serializes `generate()` on the shared OpenVINO pipeline:
+  a live recording and the queue's job can both be transcribing. CUDA uses CTranslate2 models
+  from `transcriber._MODEL_CACHE`, which are thread-safe and need no lock.
+- **Backend selection (#158):** `LiveTranscriptionWorker._build_decode_fn` picks the backend
+  by `self.device`: `intel_gpu` → OpenVINO pipeline, `cuda` → faster-whisper `WhisperModel` via
+  `transcriber.resolve_device` / `_get_model` / `decode_batch_fw`. `LiveSession` takes a
+  `decode_fn(audio, batch, token) → BatchResult` callable and is backend-agnostic.
 - Settled speech only: regions that ended `SETTLE_SECONDS` (3 s, more than the VAD's 2 s silence)
   before the write head, in batches of at least `MIN_BATCH_SECONDS` (30 s) for context. The live
   level follows the running peak; the global peak of the final mix is only known at Stop.

@@ -253,11 +253,11 @@ class SettingsDialog(QDialog):
         )
         whisper_form.addRow("Batch size:", self.batch_size_spin)
 
-        self.live_cb = QCheckBox("Transcribe while recording (Intel GPU)")
+        self.live_cb = QCheckBox("Transcribe while recording")
         self.live_cb.setToolTip(
             "Transcribes each recording as it is recorded, so the transcript is\n"
-            "ready seconds after Stop instead of minutes. Uses the Intel GPU during\n"
-            "calls; only available with the Intel GPU compute device."
+            "ready seconds after Stop instead of minutes.\n"
+            "Requires a GPU compute device (CUDA or Intel GPU)."
         )
         whisper_form.addRow("", self.live_cb)
 
@@ -464,7 +464,7 @@ class SettingsDialog(QDialog):
         batch_size = self.config.get("transcription", "batch_size")
         self.batch_size_spin.setValue(batch_size if batch_size else 1)
         self.live_cb.setChecked(bool(self.config.get("transcription", "live")))
-        self.live_cb.setEnabled(self.device_combo.currentData() == "intel_gpu")
+        self.live_cb.setEnabled(self.device_combo.currentData() in ("intel_gpu", "cuda"))
 
         # Diarization
         self.diarization_enabled.setChecked(self.config.get("diarization", "enabled"))
@@ -670,7 +670,7 @@ class SettingsDialog(QDialog):
     def _on_device_changed(self, index):
         device = self.device_combo.currentData()
         if hasattr(self, "live_cb"):
-            self.live_cb.setEnabled(device == "intel_gpu")
+            self.live_cb.setEnabled(device in ("intel_gpu", "cuda"))
         if device == "intel_gpu":
             self._show_intel_gpu_status()
             return

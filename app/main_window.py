@@ -422,7 +422,8 @@ class MainWindow(QMainWindow):
         """Transcribe the new recording while it records, when enabled (#139)."""
         if not self.config.get("transcription", "live"):
             return
-        if self.config.get("transcription", "device") != "intel_gpu":
+        device = self.config.get("transcription", "device")
+        if device not in ("intel_gpu", "cuda"):
             return
         if not self.config.get("general", "auto_transcribe"):
             return   # nothing would take the result after Stop
@@ -441,6 +442,7 @@ class MainWindow(QMainWindow):
             mic_paths, system.path if system is not None else None,
             model_size=self.config.get("transcription", "model_size"),
             language=self.config.get("transcription", "language"),
+            device=device,
         )
         worker.session = session
         self._live_workers[session["directory"]] = worker

@@ -157,7 +157,7 @@ TalkTrack/
 - Dual audio capture: microphone (your voice) + system/app audio
 - **Dual microphone support:** optionally use 2 mics simultaneously (e.g., desk mic + headset), mixed into one track
 - Auto-transcribes after recording stops using Faster-Whisper
-- **Intel GPU transcription (opt-in, Settings > Transcription > Compute Device):** runs Whisper on the integrated GPU through OpenVINO GenAI (installed on demand), several times faster than the CPU on Core Ultra laptops, and pyannote's speaker-embedding network with it (#135); falls back to the CPU when unavailable. Optionally transcribes while recording (#139), so the transcript is ready seconds after Stop
+- **Intel GPU transcription (opt-in, Settings > Transcription > Compute Device):** runs Whisper on the integrated GPU through OpenVINO GenAI (installed on demand), several times faster than the CPU on Core Ultra laptops, and pyannote's speaker-embedding network with it (#135); falls back to the CPU when unavailable. Optionally transcribes while recording (#139, #158), so the transcript is ready seconds after Stop; works on CUDA GPUs too
 - Speaker diarization with two modes:
   - Simple mode (no setup): labels "You" vs "Remote" based on mic vs system channels
   - Full diarization (pyannote.audio): identifies individual speakers
@@ -264,7 +264,7 @@ TalkTrack/
 - Stored at ~/.talktrack/settings.json
 - Audio settings: sample_rate, channels, capture_mode ("legacy" or "per_app"), selected_apps, hidden_devices, mic_count (1 or 2)
 - Audio device selection is per-session (not persisted), but capture mode and selected apps are persisted
-- Transcription settings: model size (tiny/base/small/medium/large-v3/large-v3-turbo), language, compute device (cpu/cuda/intel_gpu), min_duration, batch_size (1 = sequential; see transcription-pipeline rules before changing the default), live (transcribe while recording; intel_gpu only, default off)
+- Transcription settings: model size (tiny/base/small/medium/large-v3/large-v3-turbo), language, compute device (cpu/cuda/intel_gpu), min_duration, batch_size (1 = sequential; see transcription-pipeline rules before changing the default), live (transcribe while recording; GPU only — intel_gpu or cuda, default off)
 - Diarization settings: enabled, hf_token, min/max_speakers, voice_profiles (default False: voice embeddings are biometric data)
 - Voice profiles live in ~/.talktrack/voice_profiles.json (contributions per recording + speaker, see transcription-pipeline rules)
 - AI settings: provider (none/claude/openai/grok/gemini/mistral/groq/local), provider_settings (per-provider api_key/model), auto_summarize

@@ -26,6 +26,65 @@ def _get_model(model_size, device, compute_type):
         return _MODEL_CACHE[key]
 
 
+def resolve_device(device):
+    """Resolve a transcription device to what faster-whisper can use.
+
+    Returns (device, compute_type).  CUDA availability and pre-Volta
+    int8 fallback are handled here so callers don't repeat the logic.
+    """
+    if device == "intel_gpu":
+        device = "cpu"
+    if device == "cuda":
+        try:
+            import torch
+            if not torch.cuda.is_available():
+                device = "cpu"
+        except ImportError:
+            device = "cpu"
+    if device == "cuda":
+        compute_type = "float16"
+        try:
+            import torch
+            major, _ = torch.cuda.get_device_capability()
+            if major < 7:
+                compute_type = "int8"
+        except Exception:
+            pass
+    else:
+        compute_type = "int8"
+    return device, compute_type
+
+
+def decode_batch_fw(model, audio, batch, token):
+    """Transcribe one batch of speech regions using faster-whisper.
+
+    Same interface as openvino_whisper.decode_batch: takes (model, audio,
+    batch, token) and returns a BatchResult. CTranslate2 models are
+    thread-safe, so no lock is needed between concurrent callers.
+    """
+    import numpy as np
+    from app.transcription.openvino_whisper import TimeMap, BatchResult
+
+    time_map = TimeMap(batch)
+    speech = np.concatenate([audio[start:end] for start, end in batch]).astype(np.float32)
+
+    language = token.strip("<|>") if token else None
+    segments_gen, info = model.transcribe(
+        speech, language=language, vad_filter=False,
+    )
+
+    segments = []
+    for seg in segments_gen:
+        text = seg.text.strip()
+        if not text:
+            continue
+        start = time_map.to_original(seg.start)
+        end = time_map.to_original(seg.end, is_end=True)
+        segments.append((start, end, text))
+
+    return BatchResult(segments=segments, language=info.language or "")
+
+
 @dataclass
 class TranscriptSegment:
     start: float

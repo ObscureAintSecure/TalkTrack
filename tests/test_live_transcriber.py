@@ -88,12 +88,11 @@ class SessionHarness:
     def __init__(self, regions, normalize=False, language="pt"):
         self.regions = regions        # absolute (start, end) in seconds
         self.decoded = []             # (batch regions absolute s, audio peak, token)
-        self.session = lt.LiveSession(MagicMock(), language, normalize=normalize,
+        self.session = lt.LiveSession(self._decode_batch, language, normalize=normalize,
                                       settle_seconds=3, min_batch_seconds=20,
                                       max_batch_seconds=60)
         self._patches = [
             patch.object(lt.ovw, "speech_regions", side_effect=self._speech_regions),
-            patch.object(lt.ovw, "decode_batch", side_effect=self._decode_batch),
         ]
 
     def __enter__(self):
@@ -118,7 +117,7 @@ class SessionHarness:
             out.append((secs(max(s, 0)), secs(min(e, length))))
         return out
 
-    def _decode_batch(self, pipeline, audio, batch, token):
+    def _decode_batch(self, audio, batch, token):
         offset = self._offset()
         absolute = [(round(s / SR + offset, 2), round(e / SR + offset, 2)) for s, e in batch]
         self.decoded.append((absolute, float(np.abs(audio).max()) if len(audio) else 0.0, token))
@@ -254,6 +253,23 @@ class TestLiveWorker(unittest.TestCase):
             with self.assertLogs(lt.logger, "WARNING"):
                 worker._follow_recording()
         self.assertEqual(emitted, ["DEVICE_LOST"])
+
+    def test_build_decode_fn_cuda_uses_faster_whisper(self):
+        worker = lt.LiveTranscriptionWorker(["mic.wav"], "system.wav", "large-v3-turbo", "pt",
+                                            device="cuda")
+        with patch("app.transcription.transcriber.resolve_device", return_value=("cuda", "float16")) as rd, \
+             patch("app.transcription.transcriber._get_model") as gm:
+            fn = worker._build_decode_fn()
+            rd.assert_called_once_with("cuda")
+            gm.assert_called_once_with("large-v3-turbo", "cuda", "float16")
+        self.assertTrue(callable(fn))
+
+    def test_build_decode_fn_intel_gpu_uses_openvino(self):
+        worker = self._worker()
+        with patch.object(lt.ovw, "get_pipeline") as gp:
+            fn = worker._build_decode_fn()
+            gp.assert_called_once_with("large-v3-turbo")
+        self.assertTrue(callable(fn))
 
     def test_cancelled_run_emits_cancelled(self):
         worker = self._worker()

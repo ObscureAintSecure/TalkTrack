@@ -59,7 +59,7 @@ class TestStartLiveTranscription(unittest.TestCase):
         args, kwargs = cls.call_args
         self.assertEqual(args[0], [Path("D:/rec/recording_1/mic.wav"), Path("D:/rec/recording_1/mic2.wav")])
         self.assertEqual(args[1], Path("D:/rec/recording_1/system.wav"))
-        self.assertEqual(kwargs, {"model_size": "large-v3-turbo", "language": "pt"})
+        self.assertEqual(kwargs, {"model_size": "large-v3-turbo", "language": "pt", "device": "intel_gpu"})
         worker = cls.return_value
         worker.start.assert_called_once()
         self.assertIs(stub._live_workers["D:/rec/recording_1"], worker)
@@ -69,7 +69,7 @@ class TestStartLiveTranscription(unittest.TestCase):
         cls = self._start(_recording_stub(writers=("mic",)))
         self.assertIsNone(cls.call_args.args[1])
 
-    def test_not_started_unless_enabled_on_the_intel_gpu_with_auto_transcribe(self):
+    def test_not_started_unless_enabled_on_gpu_with_auto_transcribe(self):
         for override in ({("transcription", "live"): False},
                          {("transcription", "device"): "cpu"},
                          {("general", "auto_transcribe"): False}):
@@ -77,6 +77,12 @@ class TestStartLiveTranscription(unittest.TestCase):
                 stub = _recording_stub(_config(override))
                 self._start(stub).assert_not_called()
                 self.assertEqual(stub._live_workers, {})
+
+    def test_started_on_cuda_device(self):
+        stub = _recording_stub(_config({("transcription", "device"): "cuda"}))
+        cls = self._start(stub)
+        cls.assert_called_once()
+        self.assertEqual(cls.call_args.kwargs["device"], "cuda")
 
     def test_not_started_when_recording_did_not_start(self):
         stub = _recording_stub()
