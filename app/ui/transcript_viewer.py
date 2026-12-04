@@ -57,6 +57,9 @@ class TranscriptViewer(QWidget):
         self._jump_speaker = None  # speaker whose turns the Speakers panel is walking
         self._jump_index = -1  # segment last jumped to from the Speakers panel
         self._flash_index = -1  # segment briefly highlighted after that jump
+        self._position_timer = QTimer(self)
+        self._position_timer.setInterval(50)
+        self._position_timer.timeout.connect(self._on_position_tick)
         self._setup_ui()
 
     def _setup_ui(self):
@@ -348,16 +351,30 @@ class TranscriptViewer(QWidget):
             self._stop_continuous_play()
 
     def _start_continuous_play(self, from_index):
-        """Start playing all segments sequentially from the given index."""
+        """Play one unbroken audio stream from from_index to end of transcript."""
+        if not self._audio_path or not self._transcript:
+            return
+        segments = self._transcript.segments
+        if from_index >= len(segments):
+            return
+        self._ensure_player()
         self._continuous_play = True
         self._user_scrolled = False
+        self._playing_index = from_index
         self.play_all_btn.setText("\u23f9 Stop")
-        self._play_segment_at(from_index)
+        start = segments[from_index].start
+        end = segments[-1].end
+        self._player.play_range(self._audio_path, start, end)
+        self._segment_widgets[from_index].set_playing(True)
+        self._set_highlight(from_index)
+        self._scroll_to_segment(from_index)
+        self._position_timer.start()
 
     def _stop_continuous_play(self):
         """Stop continuous playback."""
         self._continuous_play = False
         self._user_scrolled = False
+        self._position_timer.stop()
         self.play_all_btn.setText("\u25b6 Play All")
         if self._player:
             self._player.stop()
@@ -385,12 +402,32 @@ class TranscriptViewer(QWidget):
         self._playing_index = index
         self._segment_widgets[index].set_playing(True)
         self._set_highlight(index)
+        self._scroll_to_segment(index)
 
-        # Scroll to the playing segment (skip if user manually scrolled during continuous play)
+    def _scroll_to_segment(self, index):
         if not (self._continuous_play and self._user_scrolled):
             self._programmatic_scroll = True
             self.scroll_area.ensureWidgetVisible(self._segment_widgets[index], 50, 50)
             self._programmatic_scroll = False
+
+    def _on_position_tick(self):
+        """Advance the highlight to match the current playback position."""
+        if not self._player or not self._transcript:
+            return
+        pos = self._player.current_position()
+        if pos is None:
+            return
+        segments = self._transcript.segments
+        new_index = self._playing_index
+        while (new_index + 1 < len(segments)
+               and pos >= segments[new_index + 1].start):
+            new_index += 1
+        if new_index != self._playing_index:
+            self._clear_highlight()
+            self._playing_index = new_index
+            self._segment_widgets[new_index].set_playing(True)
+            self._set_highlight(new_index)
+            self._scroll_to_segment(new_index)
 
     def _set_highlight(self, index):
         """Highlight the currently playing segment."""
@@ -410,10 +447,10 @@ class TranscriptViewer(QWidget):
             return
         self._ensure_player()
 
-        # If clicking a segment during continuous play, jump to that segment
+        # Clicking during continuous play restarts the range from that segment
         if self._continuous_play:
-            self._clear_highlight()
-            self._play_segment_at(index)
+            self._stop_continuous_play()
+            self._start_continuous_play(index)
             return
 
         # "Continue from here" checkbox: start continuous play from this segment
@@ -422,7 +459,7 @@ class TranscriptViewer(QWidget):
             self._start_continuous_play(index)
             return
 
-        # Stop previous
+        # Single segment playback
         self._clear_highlight()
 
         seg = self._transcript.segments[index]
@@ -440,14 +477,8 @@ class TranscriptViewer(QWidget):
         self._playing_index = -1
 
     def _on_playback_finished(self):
-        if self._continuous_play and self._playing_index >= 0:
-            # Advance to next segment
-            next_index = self._playing_index + 1
-            self._clear_highlight()
-            if next_index < len(self._segment_widgets):
-                self._play_segment_at(next_index)
-            else:
-                self._stop_continuous_play()
+        if self._continuous_play:
+            self._stop_continuous_play()
             return
 
         self._clear_highlight()
