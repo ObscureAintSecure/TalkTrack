@@ -122,6 +122,7 @@ TalkTrack/
     test_diarizer.py                   # Diarization device selection + CUDA OOM fallback tests
     test_chunk_embeddings.py           # Per-chunk embeddings equal pyannote's per-speaker loop
     test_system_monitor_start.py       # Test Mic monitor construction regression (#79)
+    test_transcript_preview.py         # Transcript shown while diarization runs (#134)
   resources/
     style.qss                          # Dark theme stylesheet (Catppuccin Mocha)
     talktrack.ico                      # App icon (multi-size: 16-256px)
