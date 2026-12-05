@@ -729,6 +729,14 @@ class DualAudioCapture:
         else:
             self._silent_since = None
 
+    def writer_errors(self):
+        """Return dict of {track_key: error_message} for any failed writers."""
+        errors = {}
+        for key, writer in self._writers.items():
+            if writer.error is not None:
+                errors[key] = writer.error
+        return errors
+
     def system_audio_received(self):
         """True once the system stream has produced any non-silent audio.
 

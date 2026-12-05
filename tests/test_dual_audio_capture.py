@@ -507,6 +507,30 @@ class TestStopResilience(unittest.TestCase):
         self.assertIsNotNone(results["combined"])
 
 
+    def test_writer_errors_reports_failed_writers(self):
+        """writer_errors() returns a dict of track keys with error messages (#107)."""
+        cap = self._make_capture()
+        mic_writer = self._live_writer("mic_audio.wav")
+        mic_writer.error = "disk full"
+        sys_writer = self._live_writer(
+            "system_audio.wav", np.full(16, 0.1, dtype=np.float32))
+        cap._writers = {"mic": mic_writer, "system": sys_writer}
+        errors = cap.writer_errors()
+        self.assertEqual(errors, {"mic": "disk full"})
+        for w in cap._writers.values():
+            w.stop()
+
+    def test_writer_errors_empty_when_all_healthy(self):
+        cap = self._make_capture()
+        cap._writers = {
+            "mic": self._live_writer("mic_audio.wav"),
+            "system": self._live_writer("system_audio.wav"),
+        }
+        self.assertEqual(cap.writer_errors(), {})
+        for w in cap._writers.values():
+            w.stop()
+
+
 class TestAlignmentPrepad(unittest.TestCase):
     """The later-starting mic gets a leading-silence prepad at release time."""
 

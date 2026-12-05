@@ -66,6 +66,8 @@ class MainWindow(QMainWindow):
         self._live_workers = {}
         self._closing = False
         self._silent_capture_warned = False
+        self._writer_error_warned = False
+        self._device_loss_warned = False
         self._mic_muted = False
         self._pending_gain = None  # holds latest slider value awaiting debounced save
         self._gain_save_timer = QTimer(self)
@@ -370,6 +372,8 @@ class MainWindow(QMainWindow):
         if self._auto_record_timer.isActive():
             self._auto_record_timer.stop()
         self._silent_capture_warned = False
+        self._writer_error_warned = False
+        self._device_loss_warned = False
 
         mic = self.source_selector.get_selected_mic()
         mic2 = self.source_selector.get_selected_mic2()
@@ -795,6 +799,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "tray") and self.tray.is_supported():
             self.tray.set_state(self.recorder.state, int(seconds))
         self._check_silent_capture(seconds)
+        self._check_writer_errors()
+        self._check_device_loss()
 
     def _check_silent_capture(self, seconds):
         """Warn once if per-app capture has produced zero audio.
@@ -826,6 +832,60 @@ class MainWindow(QMainWindow):
             self._flag_error_notification()
         else:
             QMessageBox.warning(self, "Capturing Silence", msg)
+
+    def _check_writer_errors(self):
+        """Surface chunk writer errors (disk full, locked file) once (#107)."""
+        if getattr(self, "_writer_error_warned", False):
+            return
+        capture = getattr(self.recorder, "_capture", None)
+        if capture is None:
+            return
+        errors = capture.writer_errors()
+        if not errors:
+            return
+        self._writer_error_warned = True
+        tracks = ", ".join(errors.keys())
+        detail = "; ".join(f"{k}: {v}" for k, v in errors.items())
+        logger.error("Writer error during recording: %s", detail)
+        self.status_label.setText(f"Recording error on {tracks} — audio may be incomplete.")
+        if self._is_hidden_to_tray():
+            self._flag_error_notification()
+        else:
+            QMessageBox.warning(
+                self, "Recording Error",
+                f"A write error occurred on track(s): {tracks}.\n\n"
+                f"Details: {detail}\n\n"
+                "The recording will continue but some audio may be lost.",
+            )
+
+    def _check_device_loss(self):
+        """Detect loopback device loss during recording (#108)."""
+        if getattr(self, "_device_loss_warned", False):
+            return
+        if self.recorder.state != RecordingState.RECORDING:
+            return
+        capture = getattr(self.recorder, "_capture", None)
+        if capture is None:
+            return
+        stream = capture.system_stream
+        if stream is None:
+            return
+        if hasattr(stream, "is_active") and not stream.is_active:
+            self._device_loss_warned = True
+            logger.warning("System audio stream lost during recording")
+            self.status_label.setText(
+                "System audio lost — output device may have disconnected."
+            )
+            if self._is_hidden_to_tray():
+                self._flag_error_notification()
+            else:
+                QMessageBox.warning(
+                    self, "Audio Device Lost",
+                    "The system audio stream stopped unexpectedly.\n\n"
+                    "The output device may have been disconnected. "
+                    "Microphone recording continues, but system audio "
+                    "may be incomplete.",
+                )
 
     def _is_hidden_to_tray(self):
         return hasattr(self, "tray") and self.tray.is_supported() and self.isHidden()
