@@ -77,6 +77,14 @@ class ChunkWriter:
             self._discard = True
             self._released.set()
         self._thread.join(timeout=10.0)
+        if self._thread.is_alive():
+            logger.warning(
+                "Writer thread for %s still alive after 10s — "
+                "waiting 20s more before closing", self.path)
+            self._thread.join(timeout=20.0)
+            if self._thread.is_alive():
+                logger.error(
+                    "Writer thread for %s did not finish — closing anyway", self.path)
         try:
             self._file.close()
         except Exception:

@@ -129,6 +129,20 @@ class TestChunkWriter(unittest.TestCase):
         w.abort()
         self.assertFalse(self.path.exists())
 
+    def test_stop_waits_for_slow_drain(self):
+        """stop() must not close the file while the writer thread drains (#111)."""
+        w = self._make()
+        w.release(prepad_frames=0)
+        # Queue many chunks to simulate a slow drain
+        for _ in range(200):
+            w.put(np.ones(1600, dtype=np.float32))
+        frames = w.stop()
+        self.assertEqual(frames, 200 * 1600)
+        # File must be intact (readable as valid WAV)
+        data, sr = sf.read(str(self.path), dtype="float32")
+        self.assertEqual(len(data), 200 * 1600)
+        self.assertEqual(sr, 16000)
+
     def test_multichannel_chunks_downmixed_to_mono(self):
         # Streams hand over device-shaped chunks; mic device chunks are
         # (frames, 1) — writer flattens to mono.
