@@ -25,6 +25,9 @@ SPEAKER_COLORS = [
     "#f38ba8",  # red
 ]
 
+_INITIAL_BATCH = 50
+_BATCH_SIZE = 50
+
 
 class TranscriptViewer(QWidget):
     """Displays transcription results with interactive segments.
@@ -57,6 +60,12 @@ class TranscriptViewer(QWidget):
         self._jump_speaker = None  # speaker whose turns the Speakers panel is walking
         self._jump_index = -1  # segment last jumped to from the Speakers panel
         self._flash_index = -1  # segment briefly highlighted after that jump
+        self._build_queue = []
+        self._build_timer = QTimer(self)
+        self._build_timer.setSingleShot(True)
+        self._build_timer.timeout.connect(self._build_next_batch)
+        self._loading_label = None
+        self._total_segments = 0
         self._position_timer = QTimer(self)
         self._position_timer.setInterval(50)
         self._position_timer.timeout.connect(self._on_position_tick)
@@ -226,6 +235,9 @@ class TranscriptViewer(QWidget):
     def display_transcript(self, transcript, speaker_names=None, voice_matches=None):
         """Render transcript with interactive segment widgets.
 
+        Builds the first _INITIAL_BATCH rows synchronously, then the rest in
+        timer batches so the UI stays responsive on long transcripts (#122).
+
         voice_matches: {speaker_id: {"name", "score"}} names auto-filled from
         voice profiles, flagged in the speaker panel until edited (#128).
         """
@@ -238,6 +250,10 @@ class TranscriptViewer(QWidget):
             self._player.stop()
         self._playing_index = -1
 
+        # Cancel any in-progress batch build
+        self._build_timer.stop()
+        self._build_queue = []
+
         # Assign colors to speakers
         speakers = sorted(set(s.speaker for s in transcript.segments if s.speaker))
         self._speaker_colors = {}
@@ -249,35 +265,32 @@ class TranscriptViewer(QWidget):
         self._jump_index = -1
         self._flash_index = -1
         self._segment_widgets.clear()
+        if self._loading_label is not None:
+            self._loading_label = None
         while self._segments_layout.count():
             item = self._segments_layout.takeAt(0)
             if item.widget():
                 item.widget().deleteLater()
 
-        # Build segment widgets
-        from app.ui.segment_widget import SegmentWidget
+        # Build segment widgets in batches
+        segments = transcript.segments
+        self._total_segments = len(segments)
 
-        for i, seg in enumerate(transcript.segments):
-            color = self._speaker_colors.get(seg.speaker, "#cdd6f4")
-            name = self._speaker_names.get(seg.speaker, "")
+        initial = min(_INITIAL_BATCH, len(segments))
+        for i in range(initial):
+            self._build_segment_widget(i, segments[i])
 
-            widget = SegmentWidget(
-                index=i,
-                segment=seg,
-                speaker_color=color,
-                speaker_name=name,
-                parent=self._segments_container,
+        if initial < len(segments):
+            self._build_queue = list(range(initial, len(segments)))
+            self._loading_label = QLabel(
+                f"Loading segments {initial}/{self._total_segments}..."
             )
-            widget.play_requested.connect(self._on_play_requested)
-            widget.stop_requested.connect(self._on_stop_requested)
-            widget.text_edited.connect(self._on_text_edited)
-            widget.text_reverted.connect(self._on_text_reverted)
-            widget.speaker_clicked.connect(self._on_speaker_label_clicked)
-
-            self._segment_widgets.append(widget)
-            self._segments_layout.addWidget(widget)
-
-        self._segments_layout.addStretch()
+            self._loading_label.setStyleSheet("color: #6c7086; padding: 8px;")
+            self._loading_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._segments_layout.addWidget(self._loading_label)
+            self._build_timer.start(0)
+        else:
+            self._segments_layout.addStretch()
 
         # Update speaker panel
         self.speaker_panel.set_speakers(
@@ -290,8 +303,77 @@ class TranscriptViewer(QWidget):
         self.export_srt_btn.setEnabled(True)
         self.play_all_btn.setEnabled(self._audio_path is not None)
 
+    def _build_segment_widget(self, i, seg):
+        """Create one SegmentWidget, wire signals, append to layout."""
+        from app.ui.segment_widget import SegmentWidget
+
+        color = self._speaker_colors.get(seg.speaker, "#cdd6f4")
+        name = self._speaker_names.get(seg.speaker, "")
+        widget = SegmentWidget(
+            index=i, segment=seg, speaker_color=color,
+            speaker_name=name, parent=self._segments_container,
+        )
+        widget.play_requested.connect(self._on_play_requested)
+        widget.stop_requested.connect(self._on_stop_requested)
+        widget.text_edited.connect(self._on_text_edited)
+        widget.text_reverted.connect(self._on_text_reverted)
+        widget.speaker_clicked.connect(self._on_speaker_label_clicked)
+        self._segment_widgets.append(widget)
+        self._segments_layout.addWidget(widget)
+
+    def _build_next_batch(self):
+        """Build the next batch of segment widgets (timer callback)."""
+        if not self._build_queue or not self._transcript:
+            return
+        if self._loading_label is not None:
+            self._segments_layout.removeWidget(self._loading_label)
+
+        segments = self._transcript.segments
+        batch = self._build_queue[:_BATCH_SIZE]
+        self._build_queue = self._build_queue[len(batch):]
+
+        for i in batch:
+            self._build_segment_widget(i, segments[i])
+
+        if self._build_queue:
+            built = len(self._segment_widgets)
+            self._loading_label.setText(
+                f"Loading segments {built}/{self._total_segments}..."
+            )
+            self._segments_layout.addWidget(self._loading_label)
+            self._build_timer.start(0)
+        else:
+            if self._loading_label is not None:
+                self._loading_label.deleteLater()
+                self._loading_label = None
+            self._segments_layout.addStretch()
+
+    def _ensure_all_rows_built(self):
+        """Force-build all remaining rows synchronously.
+
+        Called when an operation needs a widget that hasn't been created yet
+        (e.g. search navigating to a late segment, speaker jump).
+        """
+        if not self._build_queue:
+            return
+        self._build_timer.stop()
+        if self._loading_label is not None:
+            self._segments_layout.removeWidget(self._loading_label)
+        segments = self._transcript.segments
+        for i in self._build_queue:
+            self._build_segment_widget(i, segments[i])
+        self._build_queue = []
+        if self._loading_label is not None:
+            self._loading_label.deleteLater()
+            self._loading_label = None
+        self._segments_layout.addStretch()
+
     def clear(self):
         """Clear all transcript data and reset to empty state."""
+        self._build_timer.stop()
+        self._build_queue = []
+        if self._loading_label is not None:
+            self._loading_label = None
         if self._player:
             self._player.stop()
         self._playing_index = -1
@@ -429,6 +511,8 @@ class TranscriptViewer(QWidget):
                and pos >= segments[new_index + 1].start):
             new_index += 1
         if new_index != self._playing_index:
+            if new_index >= len(self._segment_widgets):
+                self._ensure_all_rows_built()
             self._clear_highlight()
             self._playing_index = new_index
             self._segment_widgets[new_index].set_playing(True)
@@ -523,6 +607,7 @@ class TranscriptViewer(QWidget):
 
         if not self._transcript or not self._segment_widgets:
             return
+        self._ensure_all_rows_built()
         turns = speaker_turns(self._transcript.segments, speaker_id)
         # Another speaker starts from their first turn: that is the one that
         # is hard to find when someone barely spoke.
@@ -568,12 +653,16 @@ class TranscriptViewer(QWidget):
         self.search_bar.show_bar()
 
     def _highlight_match(self, seg_idx, start, end):
+        if seg_idx >= len(self._segment_widgets):
+            self._ensure_all_rows_built()
         if 0 <= seg_idx < len(self._segment_widgets):
             widget = self._segment_widgets[seg_idx]
             self.scroll_area.ensureWidgetVisible(widget)
             widget.highlight_match(start, end)
 
     def _replace_match(self, seg_idx, new_text, start, end):
+        if seg_idx >= len(self._segment_widgets):
+            self._ensure_all_rows_built()
         if 0 <= seg_idx < len(self._segment_widgets):
             seg = self._transcript.segments[seg_idx]
             updated = seg.text[:start] + new_text + seg.text[end:]
