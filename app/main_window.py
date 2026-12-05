@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QTabWidget, QMenuBar, QStatusBar, QMessageBox, QLabel
 )
-from PyQt6.QtCore import Qt, QTimer, QEvent
+from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
 from PyQt6.QtGui import QAction
 
 from app.utils.atomic_io import atomic_write_json, atomic_write_text
@@ -51,8 +51,11 @@ from app.ai.chat import build_chat_context
 
 
 class MainWindow(QMainWindow):
+    _startup_status_ready = pyqtSignal(bool)  # True = show system status dialog
+
     def __init__(self):
         super().__init__()
+        self._startup_status_ready.connect(self._on_startup_status_ready)
         self.config = Config()
         self.recorder = Recorder(self.config)
         self._current_session = None
@@ -1673,12 +1676,23 @@ class MainWindow(QMainWindow):
         if not hf_token:
             self._show_diarization_setup()
 
-        if SystemStatusDialog.should_show_on_startup(self.config):
-            QTimer.singleShot(300, self._show_system_status)
+        # Run dependency checks in background to avoid blocking the UI.
+        import threading
+        config_copy = self.config
+        def _check():
+            try:
+                should_show = SystemStatusDialog.should_show_on_startup(config_copy)
+            except Exception:
+                should_show = False
+            self._startup_status_ready.emit(should_show)
+        threading.Thread(target=_check, daemon=True).start()
 
         # One-time offer to add a Start Menu shortcut (correct taskbar icon).
-        # Delayed so it lands after any setup/status dialogs above.
         QTimer.singleShot(1500, self._maybe_offer_start_menu_shortcut)
+
+    def _on_startup_status_ready(self, should_show):
+        if should_show:
+            QTimer.singleShot(300, self._show_system_status)
 
     def _maybe_offer_start_menu_shortcut(self):
         """Offer to add a Start Menu shortcut once, on startup.

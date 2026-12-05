@@ -3,15 +3,18 @@ from PyQt6.QtWidgets import (
     QLabel, QComboBox, QSpinBox, QCheckBox, QLineEdit, QListWidget,
     QPushButton, QFileDialog, QGroupBox, QFormLayout, QMessageBox
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 
 
 class SettingsDialog(QDialog):
     """Settings dialog for configuring recording and transcription options."""
 
+    _gpu_result = pyqtSignal(str, dict)  # ("cuda"|"intel_gpu", info dict)
+
     def __init__(self, config, parent=None):
         super().__init__(parent)
         self.config = config
+        self._gpu_result.connect(self._on_gpu_result)
         self.setWindowTitle("Settings")
         self.setMinimumSize(500, 450)
         self._setup_ui()
@@ -700,15 +703,30 @@ class SettingsDialog(QDialog):
             self.gpu_status_label.setVisible(False)
             return
 
-        from app.utils.dependency_checker import DependencyChecker
-        info = DependencyChecker.detect_gpu_cuda()
+        self.gpu_status_label.setText(
+            '<span style="color: #a6adc8;">Checking GPU...</span>'
+        )
+        self.gpu_status_label.setVisible(True)
 
+        import threading
+        def _detect():
+            from app.utils.dependency_checker import DependencyChecker
+            info = DependencyChecker.detect_gpu_cuda()
+            self._gpu_result.emit("cuda", info)
+        threading.Thread(target=_detect, daemon=True).start()
+
+    def _on_gpu_result(self, kind, info):
+        if kind == "cuda":
+            self._show_cuda_result(info)
+        else:
+            self._show_intel_gpu_result(info)
+
+    def _show_cuda_result(self, info):
         if info["torch_has_cuda"]:
             self.gpu_status_label.setText(
                 f'<span style="color: #a6e3a1;">&#x2705; {info["gpu_name"]} ready '
                 f'(CUDA {info["cuda_version"]})</span>'
             )
-            self.gpu_status_label.setVisible(True)
         elif info["has_nvidia_gpu"]:
             self.gpu_status_label.setText(
                 f'<span style="color: #fab387;">&#x26a0;&#xfe0f; {info["gpu_name"]} detected but '
@@ -718,17 +736,27 @@ class SettingsDialog(QDialog):
                 f'https://download.pytorch.org/whl/cu126</code><br>'
                 f'Then restart TalkTrack. Until then, transcription will use CPU.</span>'
             )
-            self.gpu_status_label.setVisible(True)
         else:
             self.gpu_status_label.setText(
                 '<span style="color: #f38ba8;">&#x274c; No NVIDIA GPU detected. '
                 'CUDA requires an NVIDIA graphics card.</span>'
             )
-            self.gpu_status_label.setVisible(True)
+        self.gpu_status_label.setVisible(True)
 
     def _show_intel_gpu_status(self):
-        from app.transcription.openvino_whisper import detect_intel_gpu
-        info = detect_intel_gpu()
+        self.gpu_status_label.setText(
+            '<span style="color: #a6adc8;">Checking GPU...</span>'
+        )
+        self.gpu_status_label.setVisible(True)
+
+        import threading
+        def _detect():
+            from app.transcription.openvino_whisper import detect_intel_gpu
+            info = detect_intel_gpu()
+            self._gpu_result.emit("intel_gpu", info)
+        threading.Thread(target=_detect, daemon=True).start()
+
+    def _show_intel_gpu_result(self, info):
         if not info["installed"]:
             self.gpu_status_label.setText(
                 '<span style="color: #fab387;">OpenVINO GenAI is not installed. '

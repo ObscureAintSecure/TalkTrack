@@ -173,6 +173,7 @@ class RecordingsList(QWidget):
                                            # stop playback on the target files
     recording_deleted = pyqtSignal(str)    # directory path of deleted recording
     search_result_selected = pyqtSignal(str, float)  # recording_id, timestamp
+    _salvage_done = pyqtSignal()
 
     def __init__(self, recordings_dir, parent=None):
         super().__init__(parent)
@@ -181,12 +182,22 @@ class RecordingsList(QWidget):
         self._dir_snapshot = {}  # {dir_str: (meta_mtime_ns, has_transcript)}
         self._search_worker = None
         self._pending_search = None
-        try:
-            salvage_orphaned_recordings(self.recordings_dir)
-        except Exception:
-            logger.exception("Orphan salvage failed")
+        self._salvage_done.connect(self.refresh)
         self._setup_ui()
         self.refresh()
+        # Salvage crash-orphaned recordings in background, then refresh once
+        # to pick them up. Avoids blocking the UI on startup when the
+        # recordings dir has many entries.
+        import threading
+        def _salvage():
+            try:
+                found = salvage_orphaned_recordings(self.recordings_dir)
+            except Exception:
+                logger.exception("Orphan salvage failed")
+                found = []
+            if found:
+                self._salvage_done.emit()
+        threading.Thread(target=_salvage, daemon=True).start()
 
     def active_search_worker(self):
         """Return the in-flight search worker, if any (for shutdown handling)."""
