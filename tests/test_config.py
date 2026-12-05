@@ -103,6 +103,26 @@ class TestOutputDirFallback(ConfigTestCase):
         except OSError:
             self.fail("Config() raised OSError for an invalid output directory")
 
+    def test_fallback_does_not_overwrite_saved_path(self):
+        """A transient output.directory failure must not persist the fallback (#109)."""
+        user_dir = "Z:\\network\\share\\recordings"
+        self._write_settings({"output": {"directory": user_dir}})
+        cfg = Config()
+        # get() returns a usable directory for this session
+        self.assertNotEqual(cfg.get("output", "directory"), user_dir)
+        # But the saved file still has the user's original path
+        cfg.set("transcription", "model_size", "small")  # triggers save
+        saved = json.loads(self.config_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["output"]["directory"], user_dir)
+
+    def test_explicit_set_clears_runtime_fallback(self):
+        """Setting output.directory explicitly clears any runtime fallback."""
+        self._write_settings({"output": {"directory": "Z:\\no\\such\\drive"}})
+        cfg = Config()
+        new_dir = str(self.output_dir / "custom")
+        cfg.set("output", "directory", new_dir)
+        self.assertEqual(cfg.get("output", "directory"), new_dir)
+
 
 if __name__ == "__main__":
     unittest.main()

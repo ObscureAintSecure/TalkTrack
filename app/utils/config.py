@@ -76,6 +76,7 @@ CONFIG_FILE = CONFIG_DIR / "settings.json"
 class Config:
     def __init__(self):
         self._data = {}
+        self._runtime_output_dir = None
         self.load()
 
     def load(self):
@@ -94,8 +95,13 @@ class Config:
         try:
             os.makedirs(self._data["output"]["directory"], exist_ok=True)
         except OSError:
-            self._data["output"]["directory"] = DEFAULT_CONFIG["output"]["directory"]
-            os.makedirs(self._data["output"]["directory"], exist_ok=True)
+            import logging
+            logging.getLogger(__name__).warning(
+                "Cannot access output directory %s — using default for this session",
+                self._data["output"]["directory"],
+            )
+            self._runtime_output_dir = DEFAULT_CONFIG["output"]["directory"]
+            os.makedirs(self._runtime_output_dir, exist_ok=True)
 
     def save(self):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -112,6 +118,9 @@ class Config:
             pass
 
     def get(self, *keys):
+        if (self._runtime_output_dir is not None
+                and len(keys) == 2 and keys == ("output", "directory")):
+            return self._runtime_output_dir
         value = self._data
         for key in keys:
             value = value[key]
@@ -120,6 +129,8 @@ class Config:
     def set(self, *keys_and_value):
         keys = keys_and_value[:-1]
         value = keys_and_value[-1]
+        if keys == ("output", "directory"):
+            self._runtime_output_dir = None
         d = self._data
         for key in keys[:-1]:
             d = d[key]
