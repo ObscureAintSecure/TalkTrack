@@ -101,6 +101,15 @@ class SettingsDialog(QDialog):
         )
         recording_form.addRow(self.mic_mute_on_start_cb)
 
+        self.follow_windows_mute_cb = QCheckBox("Follow Windows microphone mute")
+        self.follow_windows_mute_cb.setToolTip(
+            "When checked, TalkTrack mutes its mic track whenever\n"
+            "the selected microphone is muted in Windows (Sound\n"
+            "settings, keyboard mute key, or headset mute button).\n"
+            "A manual mute in TalkTrack is never overridden."
+        )
+        recording_form.addRow(self.follow_windows_mute_cb)
+
         self.minimize_to_tray_cb = QCheckBox("When minimized, hide to system tray")
         self.minimize_to_tray_cb.setToolTip(
             "Keeps TalkTrack out of the taskbar when minimized.\n"
@@ -420,6 +429,7 @@ class SettingsDialog(QDialog):
         self.silence_duration_spin.setValue(self.config.get("general", "silence_duration"))
         self.meeting_end_prompt_cb.setChecked(self.config.get("general", "meeting_end_prompt"))
         self.mic_mute_on_start_cb.setChecked(self.config.get("audio", "mic_mute_on_start"))
+        self.follow_windows_mute_cb.setChecked(self.config.get("audio", "follow_windows_mic_mute"))
         self.minimize_to_tray_cb.setChecked(self.config.get("general", "minimize_to_tray"))
 
         # Audio
@@ -528,6 +538,7 @@ class SettingsDialog(QDialog):
         self.config.set("general", "silence_duration", self.silence_duration_spin.value())
         self.config.set("general", "meeting_end_prompt", self.meeting_end_prompt_cb.isChecked())
         self.config.set("audio", "mic_mute_on_start", self.mic_mute_on_start_cb.isChecked())
+        self.config.set("audio", "follow_windows_mic_mute", self.follow_windows_mute_cb.isChecked())
         self.config.set("general", "minimize_to_tray", self.minimize_to_tray_cb.isChecked())
 
         self.config.set("audio", "sample_rate", self.sample_rate_combo.currentData())

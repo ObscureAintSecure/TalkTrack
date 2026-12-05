@@ -21,6 +21,7 @@ DEFAULT_CONFIG = {
         "mic_count": 1,
         "mic_mute_on_start": False,
         "mic_gain": 1.0,
+        "follow_windows_mic_mute": False,
     },
     "output": {
         "directory": str(Path(__file__).parent.parent.parent / "recordings"),

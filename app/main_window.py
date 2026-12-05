@@ -69,10 +69,15 @@ class MainWindow(QMainWindow):
         self._writer_error_warned = False
         self._device_loss_warned = False
         self._mic_muted = False
+        self._manual_muted = False
+        self._windows_mic_muted = False
         self._pending_gain = None  # holds latest slider value awaiting debounced save
         self._gain_save_timer = QTimer(self)
         self._gain_save_timer.setSingleShot(True)
         self._gain_save_timer.timeout.connect(self._flush_gain_to_config)
+        self._mic_mute_timer = QTimer(self)
+        self._mic_mute_timer.setInterval(1000)
+        self._mic_mute_timer.timeout.connect(self._poll_windows_mic_mute)
 
         # Auto-record threshold: require sustained app activity before
         # actually starting recording, so brief blips (Teams chime, a
@@ -431,7 +436,11 @@ class MainWindow(QMainWindow):
             self.recorder._capture.set_gain(mic_gain)
         self.notes_panel.set_recording_start(datetime.now())
         self.chat_panel.clear_chat()
+        self._manual_muted = bool(start_muted)
+        self._windows_mic_muted = False
         self.status_label.setText("Recording...")
+        if self.config.get("audio", "follow_windows_mic_mute"):
+            self._mic_mute_timer.start()
         self._start_live_transcription()
 
     def _start_live_transcription(self):
@@ -488,15 +497,53 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Recording...")
 
     def _toggle_mute(self):
-        """Toggle mic mute state mid-recording."""
+        """Toggle manual mic mute state mid-recording."""
         if self.recorder.state not in (RecordingState.RECORDING, RecordingState.PAUSED):
             return
-        self._mic_muted = not self._mic_muted
+        self._manual_muted = not self._manual_muted
+        self._apply_effective_mute()
+
+    def _apply_effective_mute(self):
+        """Recompute and apply the effective mute: manual OR (follow AND windows)."""
+        from app.utils.mic_mute_state import effective_mute
+        follow = self.config.get("audio", "follow_windows_mic_mute")
+        muted = effective_mute(self._manual_muted, follow, self._windows_mic_muted)
+        if muted == self._mic_muted:
+            return
+        self._mic_muted = muted
         if self.recorder._capture is not None:
             self.recorder._capture.set_muted(self._mic_muted)
         self.recording_controls.set_muted(self._mic_muted)
         self.waveform.set_mic_muted(self._mic_muted)
-        self.status_label.setText("Microphone muted" if self._mic_muted else "Recording...")
+        if self._mic_muted:
+            reason = "Microphone muted"
+            if not self._manual_muted and self._windows_mic_muted:
+                reason = "Muted by Windows"
+            self.status_label.setText(reason)
+        else:
+            self.status_label.setText("Recording...")
+
+    def _poll_windows_mic_mute(self):
+        """Check if the selected mic is muted in Windows (called by timer)."""
+        if self.recorder.state not in (RecordingState.RECORDING, RecordingState.PAUSED):
+            return
+        from app.utils.mic_mute_state import is_mic_muted
+        mic_idx = self.source_selector.get_selected_mic()
+        if mic_idx is None:
+            return
+        try:
+            import sounddevice as sd
+            info = sd.query_devices(mic_idx)
+            mic_name = info["name"]
+        except Exception:
+            return
+        muted = is_mic_muted(mic_name)
+        if muted is None:
+            return
+        if muted != self._windows_mic_muted:
+            self._windows_mic_muted = muted
+            logger.info("Windows mic mute changed: %s", "muted" if muted else "unmuted")
+            self._apply_effective_mute()
 
     def _on_test_mic_toggled(self, enabled):
         """User clicked Test Mic. Start or stop mic + system level monitors."""
@@ -731,6 +778,9 @@ class MainWindow(QMainWindow):
             self.recording_controls.reset_timer()
             self.meters_panel.reset()
             self._mic_muted = False
+            self._manual_muted = False
+            self._windows_mic_muted = False
+            self._mic_mute_timer.stop()
             self.waveform.set_mic_muted(False)
             self._current_capture_failures = {}
             self.source_selector.mark_capture_failures({})
