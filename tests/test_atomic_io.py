@@ -1,6 +1,7 @@
 # tests/test_atomic_io.py
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -38,6 +39,40 @@ class TestAtomicWrite(unittest.TestCase):
         data = {"segments": [{"text": "héllo", "start": 1.5}]}
         atomic_write_json(path, data, indent=2, ensure_ascii=False)
         self.assertEqual(json.loads(path.read_text(encoding="utf-8")), data)
+
+    def test_concurrent_writers_no_collision(self):
+        """Two threads writing the same path must not corrupt each other (#110)."""
+        from app.utils.atomic_io import atomic_write_text
+        path = self.dir / "shared.txt"
+        errors = []
+
+        def writer(label, n=50):
+            try:
+                for i in range(n):
+                    atomic_write_text(path, f"{label}-{i}")
+            except Exception as exc:
+                errors.append(exc)
+
+        t1 = threading.Thread(target=writer, args=("A",))
+        t2 = threading.Thread(target=writer, args=("B",))
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+        self.assertEqual(errors, [])
+        content = path.read_text(encoding="utf-8")
+        self.assertRegex(content, r"^[AB]-\d+$")
+
+    def test_failed_write_cleans_up_temp(self):
+        """A write error must not leave a temp file behind."""
+        from app.utils.atomic_io import atomic_write_text
+        path = self.dir / "out.txt"
+        try:
+            atomic_write_text(path, object())  # not a string
+        except TypeError:
+            pass
+        leftovers = [p.name for p in self.dir.iterdir() if p.suffix == ".tmp"]
+        self.assertEqual(leftovers, [])
 
 
 if __name__ == "__main__":
