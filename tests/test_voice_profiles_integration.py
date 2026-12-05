@@ -27,13 +27,15 @@ class TestDiarizationWorkerKeepsEmbeddings(unittest.TestCase):
 
         stub = MagicMock()
         stub.audio_path = "a.wav"
+        stub.mic_audio_path = None
+        stub.system_audio_path = None
         stub.transcript_result = TranscriptResult(
             segments=[TranscriptSegment(start=0.0, end=1.0, text="hi")])
         stub.hf_token = "tok"
         stub.min_speakers = None
         stub.max_speakers = None
         stub.device = "cpu"
-        stub._merge_diarization_with_transcript.side_effect = lambda t, s: t
+        stub._merge_diarization_with_transcript.side_effect = lambda t, s, **kw: t
 
         sf_mod = MagicMock()
         sf_mod.read.return_value = (np.zeros(16000, dtype="float32"), 16000)

@@ -232,6 +232,8 @@ class TestWorkerOomRetry(unittest.TestCase):
         from app.transcription.transcriber import TranscriptResult, TranscriptSegment
         stub = MagicMock()
         stub.audio_path = "a.wav"
+        stub.mic_audio_path = None
+        stub.system_audio_path = None
         stub.transcript_result = TranscriptResult(
             language="en", duration=1.0,
             segments=[TranscriptSegment(start=0.0, end=1.0, text="hi")],

@@ -1172,6 +1172,8 @@ class MainWindow(QMainWindow):
             min_speakers=min_speakers,
             max_speakers=max_speakers,
             device=device,
+            mic_audio_path=audio_files.get("mic"),
+            system_audio_path=audio_files.get("system"),
         )
         self._diarization_worker.session = session
         self._diarization_worker.progress.connect(self._on_transcription_progress)

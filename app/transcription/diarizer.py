@@ -120,7 +120,8 @@ class DiarizationWorker(QThread):
     error = pyqtSignal(str)
 
     def __init__(self, audio_path, transcript_result, hf_token="",
-                 min_speakers=None, max_speakers=None, device="cpu"):
+                 min_speakers=None, max_speakers=None, device="cpu",
+                 mic_audio_path=None, system_audio_path=None):
         super().__init__()
         self.audio_path = audio_path
         self.transcript_result = transcript_result
@@ -128,6 +129,8 @@ class DiarizationWorker(QThread):
         self.min_speakers = min_speakers
         self.max_speakers = max_speakers
         self.device = device
+        self.mic_audio_path = mic_audio_path
+        self.system_audio_path = system_audio_path
         # {label: centroid vector}, set on success; read by MainWindow for
         # voice profiles (#128).
         self.speaker_embeddings = {}
@@ -145,6 +148,17 @@ class DiarizationWorker(QThread):
                 )
                 return
 
+            # When both tracks exist, label You/Remote first and run pyannote
+            # on the system track only (#123). The combined mix has mic bleed
+            # that makes pyannote invent extra speakers.
+            has_separate_tracks = bool(
+                self.mic_audio_path and self.system_audio_path
+            )
+            if has_separate_tracks:
+                self.progress.emit("Labeling local vs remote speakers...")
+                simple = SimpleDiarizer(self.mic_audio_path, self.system_audio_path)
+                simple.diarize(self.transcript_result)
+
             pipeline, device_used = _get_pipeline(self.hf_token, self.device)
             if device_used == "cuda":
                 self.progress.emit("Running speaker diarization on GPU...")
@@ -161,7 +175,10 @@ class DiarizationWorker(QThread):
             import soundfile as sf
             import torch
 
-            audio_data, sample_rate = sf.read(self.audio_path, dtype="float32")
+            # Feed pyannote the system track when available (#123) — the
+            # combined mix has mic bleed that inflates the speaker count.
+            diarize_path = self.system_audio_path if has_separate_tracks else self.audio_path
+            audio_data, sample_rate = sf.read(diarize_path, dtype="float32")
             if audio_data.ndim == 1:
                 waveform = torch.from_numpy(audio_data).unsqueeze(0)
             else:
@@ -229,9 +246,11 @@ class DiarizationWorker(QThread):
 
             self.progress.emit("Mapping speakers to transcript...")
 
-            # Assign speakers to transcript segments
+            # With separate tracks, only relabel Remote segments (#123).
+            # "You" labels from the SimpleDiarizer pre-pass are preserved.
             result = self._merge_diarization_with_transcript(
-                self.transcript_result, speaker_segments
+                self.transcript_result, speaker_segments,
+                remote_only=has_separate_tracks,
             )
 
             self.progress.emit("Speaker diarization complete.")
@@ -265,10 +284,19 @@ class DiarizationWorker(QThread):
             )
             return None
 
-    def _merge_diarization_with_transcript(self, transcript, speaker_segments):
-        """Assign speaker labels to transcript segments based on overlap."""
+    def _merge_diarization_with_transcript(self, transcript, speaker_segments,
+                                              remote_only=False):
+        """Assign speaker labels to transcript segments based on overlap.
+
+        When remote_only is True (#123), segments already labeled "You" by the
+        SimpleDiarizer pre-pass are preserved. Only "Remote" segments get
+        pyannote speaker IDs; unmatched ones keep "Remote".
+        """
         for seg in transcript.segments:
-            best_speaker = "Unknown"
+            if remote_only and seg.speaker == "You":
+                continue
+
+            best_speaker = seg.speaker if remote_only else "Unknown"
             best_overlap = 0.0
 
             seg_start = seg.start
