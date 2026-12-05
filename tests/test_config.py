@@ -95,6 +95,32 @@ class TestDefaultConfigIsolation(ConfigTestCase):
         self.assertEqual(cfg.get("ui", "theme"), DEFAULT_CONFIG["ui"]["theme"])
 
 
+class TestSaveResilience(ConfigTestCase):
+    def test_save_does_not_raise_on_permission_error(self):
+        """Config.save must never crash the app, even on a locked file (#120)."""
+        cfg = Config()
+        cfg.set("output", "directory", str(self.output_dir))
+        # Simulate OneDrive locking the file by making atomic_write_text raise
+        with patch("app.utils.config.atomic_write_text",
+                   side_effect=PermissionError("WinError 5")):
+            try:
+                cfg.save()
+            except PermissionError:
+                self.fail("Config.save() raised PermissionError")
+
+    def test_save_falls_back_to_in_place_write(self):
+        """When atomic save fails, in-place write should still persist data."""
+        cfg = Config()
+        cfg.set("output", "directory", str(self.output_dir))
+        cfg.set("transcription", "model_size", "medium")
+        # Make atomic path fail, in-place path succeed
+        with patch("app.utils.config.atomic_write_text",
+                   side_effect=PermissionError("WinError 5")):
+            cfg.save()
+        saved = json.loads(self.config_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["transcription"]["model_size"], "medium")
+
+
 class TestOutputDirFallback(ConfigTestCase):
     def test_invalid_output_dir_does_not_crash_load(self):
         self._write_settings({"output": {"directory": "Z:\\no\\such\\drive\\path"}})

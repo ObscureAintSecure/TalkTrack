@@ -1,7 +1,10 @@
 import copy
 import json
+import logging
 import os
 from pathlib import Path
+
+from app.utils.atomic_io import atomic_write_text
 
 
 DEFAULT_CONFIG = {
@@ -95,7 +98,6 @@ class Config:
         try:
             os.makedirs(self._data["output"]["directory"], exist_ok=True)
         except OSError:
-            import logging
             logging.getLogger(__name__).warning(
                 "Cannot access output directory %s — using default for this session",
                 self._data["output"]["directory"],
@@ -105,10 +107,19 @@ class Config:
 
     def save(self):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        tmp_path = CONFIG_FILE.parent / (CONFIG_FILE.name + ".tmp")
-        with open(tmp_path, "w") as f:
-            json.dump(self._data, f, indent=2)
-        os.replace(tmp_path, CONFIG_FILE)
+        try:
+            atomic_write_text(CONFIG_FILE, json.dumps(self._data, indent=2))
+        except PermissionError:
+            logging.getLogger(__name__).warning(
+                "Atomic save failed (file locked?) — falling back to in-place write"
+            )
+            try:
+                with open(CONFIG_FILE, "w") as f:
+                    json.dump(self._data, f, indent=2)
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "In-place save also failed — settings not persisted"
+                )
 
     def _backup_corrupt_file(self):
         try:
