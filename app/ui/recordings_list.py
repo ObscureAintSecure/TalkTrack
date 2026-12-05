@@ -178,6 +178,7 @@ class RecordingsList(QWidget):
         super().__init__(parent)
         self.recordings_dir = Path(recordings_dir)
         self._recordings = []
+        self._dir_snapshot = {}  # {dir_str: (meta_mtime_ns, has_transcript)}
         self._search_worker = None
         self._pending_search = None
         try:
@@ -211,31 +212,56 @@ class RecordingsList(QWidget):
         layout.addWidget(self.list_widget, 1)
 
     def refresh(self):
-        self.list_widget.clear()
-        self._recordings = []
-
         if not self.recordings_dir.exists():
+            if self._recordings:
+                self.list_widget.clear()
+                self._recordings = []
+                self._dir_snapshot = {}
             return
 
+        # Stat-only pass: build snapshot of dirs + metadata mtimes
+        new_snapshot = {}
+        dir_order = []
         for entry in sorted(self.recordings_dir.iterdir(), reverse=True):
             if not entry.is_dir():
                 continue
             meta_path = entry / "metadata.json"
-            if not meta_path.exists():
-                continue
-
             try:
-                with open(meta_path) as f:
-                    metadata = json.load(f)
-            except (json.JSONDecodeError, OSError):
+                meta_mtime = meta_path.stat().st_mtime_ns
+            except OSError:
                 continue
+            dir_str = str(entry)
+            has_t = (entry / "transcript.json").exists()
+            new_snapshot[dir_str] = (meta_mtime, has_t)
+            dir_order.append(dir_str)
 
-            if not metadata.get("directory"):
-                continue
+        if new_snapshot == self._dir_snapshot:
+            return
+
+        # Something changed — rebuild, reusing cached metadata when mtime matches
+        old_meta = {r.get("directory"): r for r in self._recordings}
+
+        self.list_widget.clear()
+        self._recordings = []
+
+        for dir_str in dir_order:
+            meta_mtime, has_t = new_snapshot[dir_str]
+            old_entry = self._dir_snapshot.get(dir_str)
+            cached = old_meta.get(dir_str)
+
+            if cached and old_entry and old_entry[0] == meta_mtime:
+                metadata = cached
+            else:
+                try:
+                    with open(Path(dir_str) / "metadata.json") as f:
+                        metadata = json.load(f)
+                except (json.JSONDecodeError, OSError):
+                    continue
+                if not metadata.get("directory"):
+                    continue
 
             self._recordings.append(metadata)
 
-            # Format display text
             name = metadata.get("name", "")
             started = metadata.get("started_at", "")
             try:
@@ -246,9 +272,7 @@ class RecordingsList(QWidget):
 
             duration = metadata.get("duration", 0)
             dur_str = self._format_duration(duration)
-
-            has_transcript = (Path(metadata["directory"]) / "transcript.json").exists()
-            transcript_indicator = " [T]" if has_transcript else ""
+            transcript_indicator = " [T]" if has_t else ""
 
             if name:
                 text = f"{name}  |  {date_str}  |  {dur_str}{transcript_indicator}"
@@ -257,6 +281,8 @@ class RecordingsList(QWidget):
             item = QListWidgetItem(text)
             item.setData(Qt.ItemDataRole.UserRole, metadata)
             self.list_widget.addItem(item)
+
+        self._dir_snapshot = new_snapshot
 
     def _on_item_double_clicked(self, item):
         data = item.data(Qt.ItemDataRole.UserRole)
