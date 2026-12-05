@@ -11,7 +11,7 @@ import shutil
 
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QListWidget, QListWidgetItem,
-    QPushButton, QLabel, QMenu, QMessageBox
+    QPushButton, QLabel, QMenu, QMessageBox, QFileDialog
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QAction
@@ -304,6 +304,10 @@ class RecordingsList(QWidget):
             play_action.triggered.connect(lambda: self._play_audio(metadata))
             menu.addAction(play_action)
 
+            report_action = QAction("Create HTML Report", self)
+            report_action.triggered.connect(lambda: self._create_html_report(metadata))
+            menu.addAction(report_action)
+
             menu.addSeparator()
 
             delete_action = QAction("Delete Recording", self)
@@ -314,6 +318,22 @@ class RecordingsList(QWidget):
 
     def _open_folder(self, directory):
         os.startfile(directory)
+
+    def _create_html_report(self, metadata):
+        from app.utils.html_report import generate_report
+        directory = metadata.get("directory", "")
+        name = metadata.get("name", "") or Path(directory).name
+        default_name = f"{name}.html".replace("/", "-").replace("\\", "-")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save HTML Report", default_name, "HTML Files (*.html)"
+        )
+        if not path:
+            return
+        try:
+            html = generate_report(directory)
+            Path(path).write_text(html, encoding="utf-8")
+        except Exception as e:
+            QMessageBox.warning(self, "Error", f"Failed to create report: {e}")
 
     def _delete_recording(self, metadata):
         directory = metadata.get("directory", "")
