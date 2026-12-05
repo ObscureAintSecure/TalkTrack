@@ -1204,17 +1204,22 @@ class MainWindow(QMainWindow):
         """Copy text edits from `shown` onto `result`, the same transcript.
 
         `shown` is a preview the user reopened while diarization ran: reloaded
-        from transcript.json, so not the worker's objects. Segments are matched
-        by position and time; anything else means it is not the same transcript.
+        from transcript.json, so not the worker's objects. Matches by timestamp
+        so that segment splits (#100) don't prevent carry-over of edits on
+        unsplit segments.
         """
-        if shown is None or shown is result or len(shown.segments) != len(result.segments):
+        if shown is None or shown is result:
             return
-        for old, new in zip(shown.segments, result.segments):
-            if (old.start, old.end) != (new.start, new.end):
-                return
-        for old, new in zip(shown.segments, result.segments):
-            if old.original_text:
-                new.text, new.original_text = old.text, old.original_text
+        edits = {}
+        for seg in shown.segments:
+            if seg.original_text:
+                edits[(seg.start, seg.end)] = (seg.text, seg.original_text)
+        if not edits:
+            return
+        for seg in result.segments:
+            edit = edits.get((seg.start, seg.end))
+            if edit:
+                seg.text, seg.original_text = edit
 
     def _finish_diarized_transcript(self, result, session):
         if self._is_current_session(session):

@@ -112,6 +112,84 @@ class SpeakerSegment:
     speaker: str
 
 
+_SPLIT_MIN_FRACTION = 0.20
+_SPLIT_MIN_SECONDS = 1.0
+
+
+def _maybe_split_segment(seg, speaker_segments):
+    """Split a transcript segment if it straddles a speaker change (#100).
+
+    Returns a list of (start, end, speaker, text) tuples, or None.
+
+    Guards: each speaker >=20% AND >=1.0s of the segment, every piece
+    keeps >=2 words, edited segments (original_text set) never split.
+    """
+    if seg.original_text:
+        return None
+
+    seg_duration = seg.end - seg.start
+    if seg_duration <= 0:
+        return None
+
+    words = seg.text.split()
+    if len(words) < 4:
+        return None
+
+    speaker_overlap = {}
+    for spk_seg in speaker_segments:
+        ov_start = max(seg.start, spk_seg.start)
+        ov_end = min(seg.end, spk_seg.end)
+        ov = max(0.0, ov_end - ov_start)
+        if ov > 0:
+            speaker_overlap[spk_seg.speaker] = (
+                speaker_overlap.get(spk_seg.speaker, 0.0) + ov
+            )
+
+    significant = [
+        (spk, ov) for spk, ov in speaker_overlap.items()
+        if ov / seg_duration >= _SPLIT_MIN_FRACTION and ov >= _SPLIT_MIN_SECONDS
+    ]
+    if len(significant) < 2:
+        return None
+
+    significant.sort(key=lambda x: -x[1])
+    spk_a, spk_b = significant[0][0], significant[1][0]
+
+    a_intervals = [
+        (max(seg.start, s.start), min(seg.end, s.end))
+        for s in speaker_segments if s.speaker == spk_a
+        and max(seg.start, s.start) < min(seg.end, s.end)
+    ]
+    b_intervals = [
+        (max(seg.start, s.start), min(seg.end, s.end))
+        for s in speaker_segments if s.speaker == spk_b
+        and max(seg.start, s.start) < min(seg.end, s.end)
+    ]
+    if not a_intervals or not b_intervals:
+        return None
+
+    a_center = sum(s + e for s, e in a_intervals) / (2 * len(a_intervals))
+    b_center = sum(s + e for s, e in b_intervals) / (2 * len(b_intervals))
+
+    if a_center > b_center:
+        spk_a, spk_b = spk_b, spk_a
+        a_intervals, b_intervals = b_intervals, a_intervals
+
+    a_end = max(e for _, e in a_intervals)
+    b_start = min(s for s, _ in b_intervals)
+    split_time = (a_end + b_start) / 2.0
+    split_time = max(seg.start + 0.01, min(split_time, seg.end - 0.01))
+
+    fraction = (split_time - seg.start) / seg_duration
+    split_idx = round(fraction * len(words))
+    split_idx = max(2, min(len(words) - 2, split_idx))
+
+    return [
+        (seg.start, split_time, spk_a, " ".join(words[:split_idx])),
+        (split_time, seg.end, spk_b, " ".join(words[split_idx:])),
+    ]
+
+
 class DiarizationWorker(QThread):
     """Runs speaker diarization in a background thread using pyannote.audio."""
 
@@ -291,28 +369,36 @@ class DiarizationWorker(QThread):
         When remote_only is True (#123), segments already labeled "You" by the
         SimpleDiarizer pre-pass are preserved. Only "Remote" segments get
         pyannote speaker IDs; unmatched ones keep "Remote".
+
+        Segments that straddle a speaker change are split at the boundary
+        (#100), subject to conservative guards.
         """
+        new_segments = []
         for seg in transcript.segments:
             if remote_only and seg.speaker == "You":
+                new_segments.append(seg)
+                continue
+
+            split = _maybe_split_segment(seg, speaker_segments)
+            if split:
+                for start, end, speaker, text in split:
+                    new_segments.append(TranscriptSegment(
+                        start=start, end=end, text=text, speaker=speaker,
+                        confidence=seg.confidence,
+                    ))
                 continue
 
             best_speaker = seg.speaker if remote_only else "Unknown"
             best_overlap = 0.0
-
-            seg_start = seg.start
-            seg_end = seg.end
-
             for spk_seg in speaker_segments:
-                overlap_start = max(seg_start, spk_seg.start)
-                overlap_end = min(seg_end, spk_seg.end)
-                overlap = max(0, overlap_end - overlap_start)
-
+                overlap = max(0, min(seg.end, spk_seg.end) - max(seg.start, spk_seg.start))
                 if overlap > best_overlap:
                     best_overlap = overlap
                     best_speaker = spk_seg.speaker
-
             seg.speaker = best_speaker
+            new_segments.append(seg)
 
+        transcript.segments = new_segments
         return transcript
 
 

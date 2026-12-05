@@ -104,20 +104,22 @@ class TestCarryOverEdits(unittest.TestCase):
         MainWindow._carry_over_edits(result, result)
         self.assertEqual(result.segments[0].text, "um")
 
-    def test_different_transcript_is_ignored(self):
+    def test_matching_segment_carried_despite_other_mismatch(self):
         from app.main_window import MainWindow
         result = _transcript("um", "dois")
         shown = self._edited_copy(result, 0, "UM")
         shown.segments[1].end = 9.0
         MainWindow._carry_over_edits(shown, result)
-        self.assertEqual(result.segments[0].text, "um")
+        self.assertEqual(result.segments[0].text, "UM")
+        self.assertEqual(result.segments[0].original_text, "um")
 
-    def test_different_length_is_ignored(self):
+    def test_matching_segment_carried_across_different_length(self):
         from app.main_window import MainWindow
         result = _transcript("um", "dois")
         shown = self._edited_copy(_transcript("um"), 0, "UM")
         MainWindow._carry_over_edits(shown, result)
-        self.assertEqual(result.segments[0].text, "um")
+        self.assertEqual(result.segments[0].text, "UM")
+        self.assertEqual(result.segments[0].original_text, "um")
 
     def test_nothing_shown(self):
         from app.main_window import MainWindow
