@@ -114,7 +114,7 @@ class TestClaudeProvider(unittest.TestCase):
         mock_client = MagicMock()
         mock_anthropic.Anthropic.return_value = mock_client
         mock_response = MagicMock()
-        mock_response.content = [MagicMock(text="Summary of meeting")]
+        mock_response.content = [MagicMock(type="text", text="Summary of meeting")]
         mock_client.messages.create.return_value = mock_response
 
         with patch.dict(sys.modules, {"anthropic": mock_anthropic}):
@@ -127,6 +127,30 @@ class TestClaudeProvider(unittest.TestCase):
             result = provider.complete("Summarize this", "transcript text")
             self.assertEqual(result, "Summary of meeting")
             mock_client.messages.create.assert_called_once()
+
+    def _complete_with_blocks(self, blocks):
+        mock_anthropic = MagicMock()
+        mock_client = MagicMock()
+        mock_anthropic.Anthropic.return_value = mock_client
+        mock_client.messages.create.return_value = MagicMock(content=blocks)
+        with patch.dict(sys.modules, {"anthropic": mock_anthropic}):
+            import importlib
+            import app.ai.claude_provider
+            importlib.reload(app.ai.claude_provider)
+            provider = app.ai.claude_provider.ClaudeProvider(api_key="k", model="m")
+            return provider.complete("Summarize this")
+
+    def test_complete_skips_a_leading_thinking_block(self):
+        # Newer models answer with [thinking, text]; a thinking block has no .text.
+        thinking = MagicMock(spec=["type", "thinking"], type="thinking")
+        text = MagicMock(type="text", text="Summary of meeting")
+        self.assertEqual(self._complete_with_blocks([thinking, text]),
+                         "Summary of meeting")
+
+    def test_complete_without_any_text_raises_a_readable_error(self):
+        thinking = MagicMock(spec=["type", "thinking"], type="thinking")
+        with self.assertRaises(RuntimeError):
+            self._complete_with_blocks([thinking])
 
 
 class TestOpenAIProvider(unittest.TestCase):

@@ -25,7 +25,15 @@ class ClaudeProvider(AIProvider):
             max_tokens=4096,
             messages=messages,
         )
-        return response.content[0].text
+        # Models that think answer with [thinking, text]; only text blocks
+        # carry .text, so content[0] is not safe to read.
+        text = "".join(b.text for b in response.content if b.type == "text")
+        if not text:
+            raise RuntimeError(
+                "Claude returned no text "
+                f"(stop_reason={getattr(response, 'stop_reason', None)})"
+            )
+        return text
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         from app.ai.provider import get_sentence_transformer
