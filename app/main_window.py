@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
-    QTabWidget, QMenuBar, QStatusBar, QMessageBox, QLabel
+    QTabWidget, QMenuBar, QStatusBar, QMessageBox, QLabel, QFileDialog
 )
 from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
 from PyQt6.QtGui import QAction
@@ -24,6 +24,7 @@ from app.recording.output_switching import default_output_name
 from app.recording.process_audio_capture import ProcessAudioCapture
 from app.recording.mic_monitor import MicMonitor
 from app.recording.recorder import Recorder, RecordingState
+from app.recording.audio_import import ImportWorker, FILE_FILTER as IMPORT_FILE_FILTER
 from app.recording.meeting_end import (
     MeetingEndWatcher, meeting_apps_using_mic, read_mic_usage,
 )
@@ -69,6 +70,9 @@ class MainWindow(QMainWindow):
         self._live_workers = {}
         self._closing = False
         self._loading_message = None  # status text while a recording opens
+        self._import_worker = None
+        self._import_shown = False  # this batch's first recording was opened
+        self._import_failures = []  # (source path, reason) for this batch
         self._chat_provider_cache = None  # (AI settings, provider)
         self._silent_capture_warned = False
         self._writer_error_warned = False
@@ -143,6 +147,10 @@ class MainWindow(QMainWindow):
         file_menu.addAction(settings_action)
 
         file_menu.addSeparator()
+
+        import_action = QAction("&Import Audio...", self)
+        import_action.triggered.connect(self._import_audio)
+        file_menu.addAction(import_action)
 
         open_recordings_action = QAction("&Open Recordings Folder", self)
         open_recordings_action.triggered.connect(self._open_recordings_folder)
@@ -956,6 +964,52 @@ class MainWindow(QMainWindow):
         self._success_pending = True
         from app.ui.tray_icon import resolve_overlay
         self.tray.set_overlay(resolve_overlay(self._success_pending, self._error_pending))
+
+    # --- Importing existing audio (#165) ---
+
+    def _import_audio(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, "Import Audio", "", IMPORT_FILE_FILTER
+        )
+        if paths:
+            self._start_import(paths)
+
+    def _start_import(self, paths):
+        if self._import_worker is not None and self._import_worker.isRunning():
+            self.status_label.setText("An import is already running.")
+            return
+        self._import_shown = False
+        self._import_failures = []
+        self._import_worker = ImportWorker(paths, self.config.get("output", "directory"))
+        self._import_worker.progress.connect(self.status_label.setText)
+        self._import_worker.imported.connect(self._on_audio_imported)
+        self._import_worker.failed.connect(self._on_import_failed)
+        self._import_worker.finished.connect(self._on_import_done)
+        self._import_worker.start()
+
+    def _on_audio_imported(self, metadata):
+        """A file became a recording: show the batch's first one, transcribe all."""
+        self.recordings_list.refresh()
+        # Opening a recording while one is being captured would take the
+        # notes and transcript panes away from it.
+        if not self._import_shown and self.recorder.state == RecordingState.IDLE:
+            self._import_shown = True
+            self._on_recording_selected(metadata)
+        self._start_transcription(metadata["audio_files"]["combined"], metadata)
+
+    def _on_import_failed(self, source, reason):
+        self._import_failures.append((source, reason))
+
+    def _on_import_done(self):
+        if not self._import_failures:
+            return
+        lines = [f"{Path(source).name}: {reason}" for source, reason in self._import_failures]
+        self._import_failures = []
+        self.status_label.setText("Import failed for some files.")
+        if self._is_hidden_to_tray():
+            self._flag_error_notification()
+        else:
+            QMessageBox.warning(self, "Import Audio", "\n\n".join(lines))
 
     def _on_recording_finished(self, session):
         self._current_session = session
@@ -2027,7 +2081,10 @@ class MainWindow(QMainWindow):
         self._live_workers.clear()
         for live in live_workers:
             live.cancel()
+        if self._import_worker is not None:
+            self._import_worker.cancel()
         workers = [
+            self._import_worker,
             self._transcription_worker,
             self._diarization_worker,
             self._simple_diarize_worker,
