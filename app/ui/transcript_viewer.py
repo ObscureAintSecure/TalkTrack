@@ -43,6 +43,7 @@ class TranscriptViewer(QWidget):
     cancel_requested = pyqtSignal()         # emitted when cancel button clicked
     transcript_changed = pyqtSignal()       # emitted when text or names change
     speaker_names_changed = pyqtSignal(dict)  # emitted when speaker names change
+    speaker_reassigned = pyqtSignal()       # a line was moved to another speaker
 
     def __init__(self, config=None, parent=None):
         super().__init__(parent)
@@ -60,6 +61,9 @@ class TranscriptViewer(QWidget):
         self._jump_speaker = None  # speaker whose turns the Speakers panel is walking
         self._jump_index = -1  # segment last jumped to from the Speakers panel
         self._flash_index = -1  # segment briefly highlighted after that jump
+        # True while diarization is still labelling the shown transcript: it
+        # sets .speaker on these segments and would undo a reassignment (#162).
+        self.speakers_pending = False
         self._build_queue = []
         self._build_timer = QTimer(self)
         self._build_timer.setSingleShot(True)
@@ -242,6 +246,7 @@ class TranscriptViewer(QWidget):
         voice profiles, flagged in the speaker panel until edited (#128).
         """
         self._transcript = transcript
+        self.speakers_pending = False
         if speaker_names is not None:
             self._speaker_names = dict(speaker_names)
 
@@ -254,11 +259,7 @@ class TranscriptViewer(QWidget):
         self._build_timer.stop()
         self._build_queue = []
 
-        # Assign colors to speakers
-        speakers = sorted(set(s.speaker for s in transcript.segments if s.speaker))
-        self._speaker_colors = {}
-        for i, speaker in enumerate(speakers):
-            self._speaker_colors[speaker] = SPEAKER_COLORS[i % len(SPEAKER_COLORS)]
+        self._assign_speaker_colors()
 
         # Clear existing segment widgets
         self._jump_speaker = None
@@ -303,6 +304,13 @@ class TranscriptViewer(QWidget):
         self.export_srt_btn.setEnabled(True)
         self.play_all_btn.setEnabled(self._audio_path is not None)
 
+    def _assign_speaker_colors(self):
+        speakers = sorted(set(s.speaker for s in self._transcript.segments if s.speaker))
+        self._speaker_colors = {
+            speaker: SPEAKER_COLORS[i % len(SPEAKER_COLORS)]
+            for i, speaker in enumerate(speakers)
+        }
+
     def _build_segment_widget(self, i, seg):
         """Create one SegmentWidget, wire signals, append to layout."""
         from app.ui.segment_widget import SegmentWidget
@@ -318,6 +326,7 @@ class TranscriptViewer(QWidget):
         widget.text_edited.connect(self._on_text_edited)
         widget.text_reverted.connect(self._on_text_reverted)
         widget.speaker_clicked.connect(self._on_speaker_label_clicked)
+        widget.menu_requested.connect(self._add_speaker_menu)
         self._segment_widgets.append(widget)
         self._segments_layout.addWidget(widget)
 
@@ -378,6 +387,7 @@ class TranscriptViewer(QWidget):
             self._player.stop()
         self._playing_index = -1
         self._transcript = None
+        self.speakers_pending = False
         self._speaker_colors = {}
         self._speaker_names = {}
         self._audio_path = None
@@ -600,6 +610,74 @@ class TranscriptViewer(QWidget):
 
     def _on_speaker_label_clicked(self, speaker_id):
         self.speaker_panel.focus_speaker(speaker_id)
+
+    # --- Reassigning a line to another speaker (#162) ---
+
+    def _add_speaker_menu(self, index, menu):
+        """Add "Assign Speaker" to a row's context menu."""
+        from app.ui.segment_widget import _display_speaker
+
+        submenu = menu.addMenu("Assign Speaker")
+        if self.speakers_pending:
+            submenu.setTitle("Assign Speaker (after speakers are identified)")
+            submenu.setEnabled(False)
+            return
+        seg = self._transcript.segments[index]
+        for speaker_id in sorted(self._speaker_colors):
+            name = _display_speaker(speaker_id, self._speaker_names)
+            label = name if name == speaker_id else f"{name} ({speaker_id})"
+            action = submenu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(speaker_id == seg.speaker)
+            action.triggered.connect(
+                lambda _checked=False, sid=speaker_id: self._reassign_speaker(index, sid)
+            )
+        submenu.addSeparator()
+        submenu.addAction("New speaker").triggered.connect(
+            lambda _checked=False: self._assign_new_speaker(index)
+        )
+        if seg.original_speaker:
+            detected = _display_speaker(seg.original_speaker, self._speaker_names)
+            submenu.addAction(f"Revert to detected speaker ({detected})").triggered.connect(
+                lambda _checked=False: self._reassign_speaker(index, seg.original_speaker)
+            )
+
+    def _assign_new_speaker(self, index):
+        """Move a line to a speaker diarization did not find."""
+        from app.ui.speaker_name_panel import new_speaker_id
+
+        taken = set(self._speaker_names)
+        for seg in self._transcript.segments:
+            taken.update((seg.speaker, seg.original_speaker))
+        self._reassign_speaker(index, new_speaker_id(taken))
+
+    def _reassign_speaker(self, index, speaker_id):
+        if self.speakers_pending:
+            return
+        if not self._transcript.segments[index].reassign_speaker(speaker_id):
+            return
+        self._refresh_speakers()
+        self.transcript_changed.emit()
+        self.speaker_reassigned.emit()
+
+    def _refresh_speakers(self):
+        """Bring rows and the Speakers panel in line with the segments' speakers.
+
+        Lighter than display_transcript: rows keep their edit history and the
+        view keeps its scroll position.
+        """
+        self._assign_speaker_colors()
+        for widget in self._segment_widgets:
+            widget.update_speaker(
+                self._speaker_names,
+                self._speaker_colors.get(widget._segment.speaker, "#cdd6f4"),
+            )
+        self.speaker_panel.set_speakers(
+            self._transcript.segments, self._speaker_names,
+            voice_matches=self.speaker_panel._voice_matches,
+        )
+        self._jump_speaker = None
+        self._jump_index = -1
 
     def _jump_to_speaker(self, speaker_id):
         """Scroll to the speaker's next turn; repeated clicks walk through them."""

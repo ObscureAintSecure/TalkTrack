@@ -136,7 +136,8 @@ class SegmentWidget(QWidget):
     Supports:
     - Play button to trigger audio playback
     - Double-click text to edit inline
-    - Right-click context menu with "Revert to Original"
+    - Right-click context menu with "Revert to Original"; the owner adds
+      its own entries (Assign Speaker) through menu_requested
     - Speaker label click to focus speaker name panel
     """
 
@@ -145,6 +146,7 @@ class SegmentWidget(QWidget):
     text_edited = pyqtSignal(int, str)     # segment index, new text
     text_reverted = pyqtSignal(int)        # segment index
     speaker_clicked = pyqtSignal(str)      # speaker ID
+    menu_requested = pyqtSignal(int, object)  # segment index, QMenu about to show
 
     def __init__(self, index, segment, speaker_color="#cdd6f4",
                  speaker_name="", parent=None):
@@ -189,12 +191,13 @@ class SegmentWidget(QWidget):
         self.speaker_label.setStyleSheet(
             f"color: {self._speaker_color}; font-weight: bold; font-size: 13px;"
         )
-        if display_name:
-            self.speaker_label.setFixedWidth(120)
-            self.speaker_label.setCursor(Qt.CursorShape.PointingHandCursor)
-            self.speaker_label.mousePressEvent = self._on_speaker_clicked
-        else:
-            self.speaker_label.setFixedWidth(0)
+        self.speaker_label.setFixedWidth(120 if display_name else 0)
+        self.speaker_label.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.speaker_label.mousePressEvent = self._on_speaker_clicked
+        self.speaker_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.speaker_label.customContextMenuRequested.connect(
+            lambda pos: self._show_context_menu(pos, self.speaker_label)
+        )
         layout.addWidget(self.speaker_label)
 
         # Text label (normal mode)
@@ -221,8 +224,13 @@ class SegmentWidget(QWidget):
         self.edit_indicator.setVisible(bool(self._segment.original_text))
         layout.addWidget(self.edit_indicator)
 
-    def update_speaker(self, speaker_names):
-        """Update the displayed speaker name."""
+    def update_speaker(self, speaker_names, color=None):
+        """Update the displayed speaker name, and its color when one is given."""
+        if color is not None:
+            self._speaker_color = color
+            self.speaker_label.setStyleSheet(
+                f"color: {color}; font-weight: bold; font-size: 13px;"
+            )
         display = _display_speaker(self._segment.speaker, speaker_names)
         if display:
             self.speaker_label.setText(f"{display}:")
@@ -266,7 +274,7 @@ class SegmentWidget(QWidget):
             self.play_requested.emit(self._index)
 
     def _on_speaker_clicked(self, event):
-        if self._segment.speaker:
+        if event.button() == Qt.MouseButton.LeftButton and self._segment.speaker:
             self.speaker_clicked.emit(self._segment.speaker)
 
     def _on_text_double_clicked(self, event):
@@ -317,7 +325,7 @@ class SegmentWidget(QWidget):
             self.edit_indicator.setVisible(self._history.is_modified())
             self.text_edited.emit(self._index, text)
 
-    def _show_context_menu(self, pos):
+    def _show_context_menu(self, pos, source=None):
         menu = QMenu(self)
 
         edit_action = QAction("Edit Text", self)
@@ -339,7 +347,8 @@ class SegmentWidget(QWidget):
             revert_action.triggered.connect(self._revert_to_original)
             menu.addAction(revert_action)
 
-        menu.exec(self.text_label.mapToGlobal(pos))
+        self.menu_requested.emit(self._index, menu)
+        menu.exec((source or self.text_label).mapToGlobal(pos))
 
     def _revert_to_original(self):
         original = self._history.original()

@@ -29,6 +29,15 @@ def _extract_speakers(segments):
     return sorted(speakers)
 
 
+def new_speaker_id(taken):
+    """The first SPEAKER_NN label not in `taken`, pyannote's own naming."""
+    taken = set(taken)
+    n = 0
+    while f"SPEAKER_{n:02d}" in taken:
+        n += 1
+    return f"SPEAKER_{n:02d}"
+
+
 def speaker_turns(segments, speaker_id):
     """Indices of the segments where a turn by speaker_id starts.
 

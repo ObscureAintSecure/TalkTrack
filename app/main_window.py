@@ -369,6 +369,7 @@ class MainWindow(QMainWindow):
         # Transcript editing
         self.transcript_viewer.transcript_changed.connect(self._save_transcript)
         self.transcript_viewer.speaker_names_changed.connect(self._save_speaker_names)
+        self.transcript_viewer.speaker_reassigned.connect(self._on_speaker_reassigned)
 
         # Summary / action items
         self.summary_panel.regenerate_requested.connect(self._regenerate_summary)
@@ -1200,6 +1201,7 @@ class MainWindow(QMainWindow):
             self._write_transcript_for_session(result, session)
             return
         self.transcript_viewer.display_transcript(result)
+        self.transcript_viewer.speakers_pending = True
         self._save_transcript()
 
     @staticmethod
@@ -1464,6 +1466,7 @@ class MainWindow(QMainWindow):
                 and getattr(worker, "session", None) is not None
                 and self._is_current_session(worker.session)):
             self.transcript_viewer.show_progress("Running speaker diarization...")
+            self.transcript_viewer.speakers_pending = True
 
         # Update recording header
         self.recording_header.set_recording(
@@ -1547,6 +1550,15 @@ class MainWindow(QMainWindow):
             return
 
         self.recordings_list.refresh()
+
+    def _on_speaker_reassigned(self):
+        """A line moved to another speaker (#162); transcript_changed saved it."""
+        if self._current_session:
+            self.recording_header.set_recording(
+                self._current_session,
+                speaker_count=self.transcript_viewer.get_speaker_count(),
+            )
+        self._update_chat_context()
 
     def _save_speaker_names(self, names):
         """Save speaker names to session directory."""

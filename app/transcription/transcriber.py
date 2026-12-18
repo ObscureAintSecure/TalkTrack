@@ -93,6 +93,24 @@ class TranscriptSegment:
     speaker: str = ""
     confidence: float = 0.0
     original_text: str = ""
+    # The speaker diarization gave a line the user moved to another speaker
+    # (#162); None when the speaker was never changed by hand.
+    original_speaker: str | None = None
+
+    def reassign_speaker(self, speaker):
+        """Move this line to another speaker by hand. Returns False if unchanged.
+
+        Remembers the detected speaker, so the change can be reverted; moving
+        the line back to it clears the override.
+        """
+        if speaker == self.speaker:
+            return False
+        if self.original_speaker is None:
+            self.original_speaker = self.speaker
+        self.speaker = speaker
+        if self.speaker == self.original_speaker:
+            self.original_speaker = None
+        return True
 
     @classmethod
     def from_dict(cls, d):
@@ -110,6 +128,8 @@ class TranscriptSegment:
         }
         if self.original_text:
             d["original_text"] = self.original_text
+        if self.original_speaker is not None:
+            d["original_speaker"] = self.original_speaker
         return d
 
 
