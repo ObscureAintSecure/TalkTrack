@@ -17,6 +17,7 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QAction
 
 from app.ui.search_bar import SearchBar
+from app.utils.atomic_io import atomic_write_json
 
 logger = logging.getLogger(__name__)
 
@@ -122,8 +123,7 @@ def salvage_orphaned_recordings(recordings_dir, min_age_seconds=600):
             "recovered": True,
         }
         try:
-            with open(entry / "metadata.json", "w", encoding="utf-8") as f:
-                json.dump(metadata, f, indent=2)
+            atomic_write_json(entry / "metadata.json", metadata, indent=2)
             salvaged.append(str(entry))
             logger.info("Salvaged orphaned recording: %s", entry)
         except OSError:

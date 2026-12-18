@@ -1,12 +1,17 @@
 """Chat panel for asking questions about transcripts."""
 
 import json
+import logging
 from pathlib import Path
 from PyQt6.QtCore import Qt, pyqtSignal, QThread
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLineEdit,
     QPushButton, QLabel, QScrollArea,
 )
+
+from app.utils.atomic_io import atomic_write_json
+
+logger = logging.getLogger(__name__)
 
 
 class ChatMessage(QWidget):
@@ -163,8 +168,11 @@ class ChatPanel(QWidget):
         if not self._session_dir:
             return
         path = Path(self._session_dir) / "chat_history.json"
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(self._history, f, indent=2)
+        try:
+            atomic_write_json(path, self._history, indent=2)
+        except OSError:
+            # Runs in a Qt completion callback: keep the chat on screen.
+            logger.warning("Could not save %s", path, exc_info=True)
 
     def _load_history(self):
         self.clear_chat()
@@ -176,7 +184,11 @@ class ChatPanel(QWidget):
         try:
             with open(path, "r", encoding="utf-8") as f:
                 history = json.load(f)
+            if not isinstance(history, list):
+                return
             for msg in history:
-                self._add_message(msg["role"], msg["content"])
+                if (isinstance(msg, dict) and isinstance(msg.get("role"), str)
+                        and isinstance(msg.get("content"), str)):
+                    self._add_message(msg["role"], msg["content"])
         except (json.JSONDecodeError, OSError):
             pass
