@@ -10,6 +10,9 @@ import sounddevice as sd
 
 logger = logging.getLogger(__name__)
 
+# System audio reconnects by itself; only this long without a stream is a loss.
+DEVICE_LOSS_GRACE_SECONDS = 5.0
+
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QTabWidget, QMenuBar, QStatusBar, QMessageBox, QLabel, QFileDialog
@@ -118,6 +121,7 @@ class MainWindow(QMainWindow):
         self._silent_capture_warned = False
         self._writer_error_warned = False
         self._device_loss_warned = False
+        self._system_down_since = None  # monotonic time system audio went down
         self._mic_muted = False
         self._manual_muted = False
         self._windows_mic_muted = False
@@ -435,6 +439,7 @@ class MainWindow(QMainWindow):
         self._silent_capture_warned = False
         self._writer_error_warned = False
         self._device_loss_warned = False
+        self._system_down_since = None
 
         mic = self.source_selector.get_selected_mic()
         mic2 = self.source_selector.get_selected_mic2()
@@ -969,6 +974,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_device_loss_warned", False):
             return
         if self.recorder.state != RecordingState.RECORDING:
+            self._system_down_since = None
             return
         capture = getattr(self.recorder, "_capture", None)
         if capture is None:
@@ -976,7 +982,18 @@ class MainWindow(QMainWindow):
         stream = capture.system_stream
         if stream is None:
             return
-        if hasattr(stream, "is_active") and not stream.is_active:
+        # System audio opens on its own thread and reconnects by itself when
+        # the output changes (#121), so "not open right now" is normal at the
+        # start of a recording and during a switch. It is a loss only once it
+        # has stayed down (#168).
+        if (not hasattr(stream, "is_active") or stream.is_active
+                or getattr(stream, "disabled", False) is True):
+            self._system_down_since = None
+            return
+        now = time.monotonic()
+        if self._system_down_since is None:
+            self._system_down_since = now
+        if now - self._system_down_since >= DEVICE_LOSS_GRACE_SECONDS:
             self._device_loss_warned = True
             logger.warning("System audio stream lost during recording")
             self.status_label.setText(

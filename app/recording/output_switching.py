@@ -103,6 +103,7 @@ class SwitchingLoopbackStream:
         self.stream = None
         self.current = None
         self.paused = False
+        self.disabled = False  # True while the source is '__disabled__'
         self.status = 'Connecting system audio...'
         self.last_packet = time.monotonic()
         self._stop = threading.Event()
@@ -135,7 +136,8 @@ class SwitchingLoopbackStream:
                 requested = self.requested
                 stream, current = self.stream, self.current
             target = self.resolver() if requested is None else requested
-            if target == '__disabled__':
+            self.disabled = target == '__disabled__'
+            if self.disabled:
                 self._close_stream()
                 self.status = 'System audio disabled; microphone continues'
                 return
