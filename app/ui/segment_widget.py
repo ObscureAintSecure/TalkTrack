@@ -183,7 +183,10 @@ class SegmentWidget(QWidget):
             "color: #6c7086; font-family: Consolas; font-size: 11px;"
         )
         self.timestamp_label.setFixedWidth(160)
-        layout.addWidget(self.timestamp_label)
+        # As tall as the play button and at the top of the row, so on a wrapped
+        # line it stays level with the button and the first line of text.
+        self.timestamp_label.setFixedHeight(26)
+        layout.addWidget(self.timestamp_label, 0, Qt.AlignmentFlag.AlignTop)
 
         # Speaker label
         display_name = self._speaker_name or self._segment.speaker
@@ -198,12 +201,15 @@ class SegmentWidget(QWidget):
         self.speaker_label.customContextMenuRequested.connect(
             lambda pos: self._show_context_menu(pos, self.speaker_label)
         )
-        layout.addWidget(self.speaker_label)
+        self.speaker_label.setFixedHeight(26)
+        layout.addWidget(self.speaker_label, 0, Qt.AlignmentFlag.AlignTop)
 
         # Text label (normal mode)
         self.text_label = QLabel(self._segment.text)
         self.text_label.setStyleSheet("color: #cdd6f4; font-size: 13px;")
         self.text_label.setWordWrap(True)
+        # Puts the first line where a one-line row centers it (26px button).
+        self.text_label.setContentsMargins(0, 4, 0, 4)
         self.text_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.text_label.mouseDoubleClickEvent = self._on_text_double_clicked
         self.text_label.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
