@@ -37,15 +37,20 @@ class ChatWorker(QThread):
     response_ready = pyqtSignal(str)
     error = pyqtSignal(str)
 
-    def __init__(self, provider, context, prompt):
+    def __init__(self, get_provider, context, prompt):
         super().__init__()
-        self._provider = provider
+        # The provider is created here, in the worker's thread: loading its
+        # SDK takes seconds and used to freeze the window (#164).
+        self._get_provider = get_provider
         self._context = context
         self._prompt = prompt
 
     def run(self):
         try:
-            result = self._provider.complete(self._prompt, self._context)
+            provider = self._get_provider()
+            if provider is None:
+                raise RuntimeError("AI provider not configured.")
+            result = provider.complete(self._prompt, self._context)
             self.response_ready.emit(result)
         except Exception as e:
             self.error.emit(str(e))
@@ -56,7 +61,8 @@ class ChatPanel(QWidget):
         super().__init__(parent)
         self._history = []
         self._context = ""
-        self._provider = None
+        self._get_provider = lambda: None
+        self._provider_available = False
         self._worker = None
         self._session_dir = None
         self._setup_ui()
@@ -93,11 +99,13 @@ class ChatPanel(QWidget):
 
         layout.addLayout(input_row)
 
-    def set_provider(self, provider):
-        self._provider = provider
-        has_provider = provider is not None
-        self._no_provider_label.setVisible(not has_provider)
-        self._scroll.setVisible(has_provider)
+    def set_provider_source(self, get_provider, available):
+        """get_provider() returns the provider, creating it if needed; it is
+        called from the chat worker's thread. available: one is configured."""
+        self._get_provider = get_provider
+        self._provider_available = available
+        self._no_provider_label.setVisible(not available)
+        self._scroll.setVisible(available)
 
     def set_context(self, context):
         self._context = context
@@ -119,7 +127,7 @@ class ChatPanel(QWidget):
 
     def _send_message(self):
         text = self._input.text().strip()
-        if not text or not self._provider:
+        if not text or not self._provider_available:
             return
 
         self._input.clear()
@@ -129,7 +137,7 @@ class ChatPanel(QWidget):
         prompt = format_chat_prompt(text, self._history[:-1])
 
         self._send_btn.setEnabled(False)
-        self._worker = ChatWorker(self._provider, self._context, prompt)
+        self._worker = ChatWorker(self._get_provider, self._context, prompt)
         self._worker.response_ready.connect(self._on_response)
         self._worker.error.connect(self._on_error)
         self._worker.start()

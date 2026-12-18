@@ -44,6 +44,7 @@ class TranscriptViewer(QWidget):
     transcript_changed = pyqtSignal()       # emitted when text or names change
     speaker_names_changed = pyqtSignal(dict)  # emitted when speaker names change
     speaker_reassigned = pyqtSignal()       # a line was moved to another speaker
+    rows_built = pyqtSignal()               # the last batch of rows was built
 
     def __init__(self, config=None, parent=None):
         super().__init__(parent)
@@ -356,6 +357,11 @@ class TranscriptViewer(QWidget):
                 self._loading_label.deleteLater()
                 self._loading_label = None
             self._segments_layout.addStretch()
+            self.rows_built.emit()
+
+    def is_building(self):
+        """True while rows are still being added in timer batches."""
+        return bool(self._build_queue)
 
     def _ensure_all_rows_built(self):
         """Force-build all remaining rows synchronously.
@@ -376,6 +382,7 @@ class TranscriptViewer(QWidget):
             self._loading_label.deleteLater()
             self._loading_label = None
         self._segments_layout.addStretch()
+        self.rows_built.emit()
 
     def clear(self):
         """Clear all transcript data and reset to empty state."""

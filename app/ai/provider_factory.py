@@ -3,6 +3,18 @@
 from app.ai.provider import AIProvider
 
 
+def provider_configured(config: dict) -> bool:
+    """Whether create_provider has what it needs, without importing an SDK.
+
+    Loading a provider's SDK takes seconds, so the UI asks this instead of
+    creating a provider just to see if one is set up (#164).
+    """
+    provider_type = config.get("provider", "none")
+    if provider_type == "none":
+        return False
+    return provider_type == "local" or bool(config.get("api_key"))
+
+
 def create_provider(config: dict) -> AIProvider | None:
     provider_type = config.get("provider", "none")
 

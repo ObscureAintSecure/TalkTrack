@@ -68,6 +68,8 @@ class MainWindow(QMainWindow):
         # until its transcription job takes it (#139).
         self._live_workers = {}
         self._closing = False
+        self._loading_message = None  # status text while a recording opens
+        self._chat_provider_cache = None  # (AI settings, provider)
         self._silent_capture_warned = False
         self._writer_error_warned = False
         self._device_loss_warned = False
@@ -370,6 +372,7 @@ class MainWindow(QMainWindow):
         self.transcript_viewer.transcript_changed.connect(self._save_transcript)
         self.transcript_viewer.speaker_names_changed.connect(self._save_speaker_names)
         self.transcript_viewer.speaker_reassigned.connect(self._on_speaker_reassigned)
+        self.transcript_viewer.rows_built.connect(self._end_recording_load)
 
         # Summary / action items
         self.summary_panel.regenerate_requested.connect(self._regenerate_summary)
@@ -1413,10 +1416,12 @@ class MainWindow(QMainWindow):
             self.recording_header.clear()
             self.summary_panel.clear()
             self.action_items_panel.clear()
+            self._end_recording_load()
             self.status_label.setText("Recording deleted.")
 
     def _on_recording_selected(self, metadata):
         """Load a past recording for viewing/transcription."""
+        self._begin_recording_load(metadata)
         self._current_session = metadata
 
         # Clear previous state before loading
@@ -1503,20 +1508,30 @@ class MainWindow(QMainWindow):
             self.action_items_panel.set_ready()
 
         # Update chat panel context for loaded recording
-        self.chat_panel.set_session_dir(metadata["directory"])
-        try:
-            from app.ai.provider_factory import create_provider
-            ai_config = self.config.data.get("ai", {})
-            provider = create_provider(ai_config)
-            self.chat_panel.set_provider(provider)
-        except Exception:
-            self.chat_panel.set_provider(None)
-
-        if hasattr(self, '_transcript') and self._transcript is not None:
-            self._update_chat_context()
+        self._update_chat_context()
 
         # Switch to transcript tab
         self.tabs.setCurrentWidget(self.transcript_viewer)
+
+        # A long transcript still has rows to build; rows_built ends the load.
+        if not self.transcript_viewer.is_building():
+            self._end_recording_load()
+
+    def _begin_recording_load(self, metadata):
+        """Say that a recording is opening, so the wait is not a mystery (#164)."""
+        name = metadata.get("name") or Path(metadata.get("directory", "")).name
+        self._loading_message = f"Loading {name}..."
+        self.status_label.setText(self._loading_message)
+        self.setCursor(Qt.CursorShape.BusyCursor)
+
+    def _end_recording_load(self):
+        if self._loading_message is None:
+            return
+        # Leave a message that has replaced ours, such as a job's progress.
+        if self.status_label.text() == self._loading_message:
+            self.status_label.setText("")
+        self._loading_message = None
+        self.unsetCursor()
 
     def _on_search_result_selected(self, recording_id, timestamp):
         """Load a recording from a search result."""
@@ -1815,14 +1830,24 @@ class MainWindow(QMainWindow):
         if self._current_session:
             self.chat_panel.set_session_dir(self._current_session["directory"])
 
-        # Set provider
-        try:
-            from app.ai.provider_factory import create_provider
-            ai_config = self.config.data.get("ai", {})
-            provider = create_provider(ai_config)
-            self.chat_panel.set_provider(provider)
-        except Exception:
-            self.chat_panel.set_provider(None)
+        from app.ai.provider_factory import provider_configured
+        self.chat_panel.set_provider_source(
+            self._chat_provider,
+            provider_configured(self.config.data.get("ai", {})),
+        )
+
+    def _chat_provider(self):
+        """The chat provider, created on first use and kept until AI settings change.
+
+        Called from ChatWorker's thread: creating a provider loads its SDK,
+        which froze the window for seconds when opening a recording (#164).
+        """
+        from app.ai.provider_factory import create_provider
+        ai_config = self.config.data.get("ai", {})
+        key = json.dumps(ai_config, sort_keys=True, default=str)
+        if self._chat_provider_cache is None or self._chat_provider_cache[0] != key:
+            self._chat_provider_cache = (key, create_provider(ai_config))
+        return self._chat_provider_cache[1]
 
     def _maybe_auto_summarize(self):
         if not self.config.get("general", "auto_transcribe"):
