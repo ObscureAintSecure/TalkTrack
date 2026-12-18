@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
     QTabWidget, QMenuBar, QStatusBar, QMessageBox, QLabel, QFileDialog
 )
-from PyQt6.QtCore import Qt, QTimer, QEvent, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, QEvent, QThread, pyqtSignal
 from PyQt6.QtGui import QAction
 
 from app.utils.atomic_io import atomic_write_json, atomic_write_text
@@ -49,6 +49,47 @@ from app.ui.summary_panel import SummaryPanel
 from app.ui.action_items_panel import ActionItemsPanel
 from app.ui.chat_panel import ChatPanel
 from app.ai.chat import build_chat_context
+
+
+class SummarizeWorker(QThread):
+    """Generates a recording's summary, then its action items."""
+
+    summary_ready = pyqtSignal(str)
+    actions_ready = pyqtSignal(list)
+    error = pyqtSignal(str)
+
+    def __init__(self, get_provider, segments, speaker_names, notes="", instruction=""):
+        super().__init__()
+        # The provider is created in run(), in this thread: loading its SDK
+        # takes seconds and used to freeze the window on Generate (#166).
+        self._get_provider = get_provider
+        self._segments = segments
+        self._names = speaker_names
+        self._notes = notes
+        self._instruction = instruction
+
+    def run(self):
+        from app.ai.summarizer import (
+            build_summary_prompt, build_action_items_prompt, parse_action_items,
+        )
+        try:
+            provider = self._get_provider()
+            if provider is None:
+                raise RuntimeError("AI provider not configured.")
+            max_chars = provider.max_context_chars
+            summary_prompt = build_summary_prompt(
+                self._segments, self._names, self._notes, self._instruction,
+                max_transcript_chars=max_chars,
+            )
+            self.summary_ready.emit(provider.complete(summary_prompt))
+
+            actions_prompt = build_action_items_prompt(
+                self._segments, self._names, self._notes, self._instruction,
+                max_transcript_chars=max_chars,
+            )
+            self.actions_ready.emit(parse_action_items(provider.complete(actions_prompt)))
+        except Exception as e:
+            self.error.emit(str(e))
 
 
 class MainWindow(QMainWindow):
@@ -1920,63 +1961,22 @@ class MainWindow(QMainWindow):
         self._run_summarize()
 
     def _run_summarize(self):
-        from app.ai.summarizer import build_summary_prompt, build_action_items_prompt, parse_action_items
-        from app.ai.provider_factory import create_provider
-        from PyQt6.QtCore import QThread, pyqtSignal
+        from app.ai.provider_factory import provider_configured
 
         if self._summarize_worker is not None and self._summarize_worker.isRunning():
             return
-
-        ai_config = self.config.data.get("ai", {})
-        try:
-            provider = create_provider(ai_config)
-        except Exception as e:
-            self.status_label.setText(f"AI provider error: {e}")
-            return
-        if provider is None:
+        if not provider_configured(self.config.data.get("ai", {})):
             return
 
         self.summary_panel.set_loading()
         self.action_items_panel.set_loading()
 
-        class SummarizeWorker(QThread):
-            summary_ready = pyqtSignal(str)
-            actions_ready = pyqtSignal(list)
-            error = pyqtSignal(str)
-
-            def __init__(self, provider, segments, speaker_names, notes="", instruction=""):
-                super().__init__()
-                self._provider = provider
-                self._segments = segments
-                self._names = speaker_names
-                self._notes = notes
-                self._instruction = instruction
-
-            def run(self):
-                try:
-                    max_chars = self._provider.max_context_chars
-                    summary_prompt = build_summary_prompt(
-                        self._segments, self._names, self._notes, self._instruction,
-                        max_transcript_chars=max_chars,
-                    )
-                    summary = self._provider.complete(summary_prompt)
-                    self.summary_ready.emit(summary)
-
-                    actions_prompt = build_action_items_prompt(
-                        self._segments, self._names, self._notes, self._instruction,
-                        max_transcript_chars=max_chars,
-                    )
-                    actions_response = self._provider.complete(actions_prompt)
-                    actions = parse_action_items(actions_response)
-                    self.actions_ready.emit(actions)
-                except Exception as e:
-                    self.error.emit(str(e))
-
-        speaker_names = self.transcript_viewer._speaker_names
-        notes = self.notes_panel.get_text()
-        instruction = self.summary_panel.get_instruction()
         self._summarize_worker = SummarizeWorker(
-            provider, self._transcript.segments, speaker_names, notes, instruction
+            self._chat_provider,
+            self._transcript.segments,
+            self.transcript_viewer._speaker_names,
+            self.notes_panel.get_text(),
+            self.summary_panel.get_instruction(),
         )
         # Results go to this recording, even if another is shown when they
         # arrive (#88), as with the transcription workers.
