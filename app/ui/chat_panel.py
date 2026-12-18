@@ -143,18 +143,41 @@ class ChatPanel(QWidget):
 
         self._send_btn.setEnabled(False)
         self._worker = ChatWorker(self._get_provider, self._context, prompt)
+        # The answer belongs to this recording, even if another is shown by
+        # the time it arrives (#88).
+        self._worker.session_dir = self._session_dir
+        self._worker.history = list(self._history)
         self._worker.response_ready.connect(self._on_response)
         self._worker.error.connect(self._on_error)
         self._worker.start()
 
-    def _on_response(self, response):
-        self._add_message("assistant", response)
+    def _on_response(self, response, worker=None):
+        worker = worker or self.sender() or self._worker
         self._send_btn.setEnabled(True)
+        if worker.session_dir != self._session_dir:
+            self._save_answer_for(worker, response)
+            return
+        self._add_message("assistant", response)
         self._save_history()
 
-    def _on_error(self, error):
-        self._add_message("assistant", f"Error: {error}")
+    def _on_error(self, error, worker=None):
+        worker = worker or self.sender() or self._worker
         self._send_btn.setEnabled(True)
+        if worker.session_dir != self._session_dir:
+            return
+        self._add_message("assistant", f"Error: {error}")
+
+    @staticmethod
+    def _save_answer_for(worker, response):
+        """Save an answer to the recording it was asked about, now not shown."""
+        if not worker.session_dir:
+            return
+        path = Path(worker.session_dir) / "chat_history.json"
+        history = worker.history + [{"role": "assistant", "content": response}]
+        try:
+            atomic_write_json(path, history, indent=2)
+        except OSError:
+            logger.warning("Could not save %s", path, exc_info=True)
 
     def _add_message(self, role, content):
         self._history.append({"role": role, "content": content})

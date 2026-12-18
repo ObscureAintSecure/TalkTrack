@@ -1924,6 +1924,9 @@ class MainWindow(QMainWindow):
         self._summarize_worker = SummarizeWorker(
             provider, self._transcript.segments, speaker_names, notes, instruction
         )
+        # Results go to this recording, even if another is shown when they
+        # arrive (#88), as with the transcription workers.
+        self._summarize_worker.session = self._current_session
         self._summarize_worker.summary_ready.connect(self._on_summary_ready)
         self._summarize_worker.actions_ready.connect(self._on_actions_ready)
         self._summarize_worker.error.connect(self._on_summarize_error)
@@ -1931,25 +1934,35 @@ class MainWindow(QMainWindow):
 
     def _on_summarize_error(self, error_msg):
         self.status_label.setText(f"AI error: {error_msg}")
+        if not self._is_current_session(getattr(self._summarize_worker, "session", None)):
+            return  # the panels now show another recording
         self.summary_panel.set_error()
         self.action_items_panel.set_error()
 
     def _on_summary_ready(self, summary):
-        self.summary_panel.set_summary(summary)
-        if self._current_session:
-            path = Path(self._current_session["directory"]) / "summary.md"
+        session = getattr(self._summarize_worker, "session", None)
+        if self._is_current_session(session):
+            self.summary_panel.set_summary(summary)
+        if session:
+            path = Path(session["directory"]) / "summary.md"
             try:
                 atomic_write_text(path, summary)
             except OSError:
                 self.status_label.setText("Failed to save summary.")
 
     def _on_actions_ready(self, items):
-        self.action_items_panel.set_items(items)
-        self._on_action_items_changed(items)
+        session = getattr(self._summarize_worker, "session", None)
+        if self._is_current_session(session):
+            self.action_items_panel.set_items(items)
+        self._save_action_items(items, session)
 
     def _on_action_items_changed(self, items):
-        if self._current_session:
-            path = Path(self._current_session["directory"]) / "action_items.json"
+        """The user edited the shown recording's action items."""
+        self._save_action_items(items, self._current_session)
+
+    def _save_action_items(self, items, session):
+        if session:
+            path = Path(session["directory"]) / "action_items.json"
             try:
                 atomic_write_json(path, items, indent=2)
             except OSError:
