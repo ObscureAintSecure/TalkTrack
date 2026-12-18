@@ -42,10 +42,45 @@ class DependencyChecker:
             self.check_hf_token(),
             self.check_pyannote_models(),
             self.check_package_metadata(),
+            self.check_ai_package(),
             self.check_windows_version(),
         ]
         # A check returns None when it does not apply to this configuration.
         return [r for r in results if r is not None]
+
+    def check_ai_package(self):
+        """A broken llama-cpp-python when the Local provider is selected (#87).
+
+        Its dist-info survives the damage, so check_package_metadata sees
+        nothing wrong. Cloud SDKs are left alone: importing one takes
+        seconds, and they are checked in Settings when used.
+        """
+        provider = None
+        if self.config:
+            try:
+                provider = self.config.get("ai", "provider")
+            except Exception:
+                pass
+        if provider != "local":
+            return None
+        from app.utils import package_installer
+        state, detail = package_installer.check_package("local")
+        if state == "damaged":
+            return {
+                "name": "Local AI Package",
+                "passed": False,
+                "level": "warn",
+                "message": f"llama-cpp-python is installed but broken: {detail}",
+                "action": "Open Settings > AI Assistant and click Test Connection to repair it.",
+            }
+        return {
+            "name": "Local AI Package",
+            "passed": True,
+            "level": "warn",
+            "message": ("llama-cpp-python is installed." if state == "ok"
+                        else "llama-cpp-python will be installed when first used."),
+            "action": None,
+        }
 
     def check_package_metadata(self, packages=("numpy", "torch", "faster-whisper")):
         """Detect packages whose installed metadata is damaged or missing.

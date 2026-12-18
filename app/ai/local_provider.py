@@ -16,7 +16,16 @@ class LocalProvider(AIProvider):
 
     def _get_llm(self):
         if self._llm is None:
-            from llama_cpp import Llama
+            try:
+                from llama_cpp import Llama
+            except Exception as e:
+                # ImportError when the package is missing or gutted, OSError
+                # and others when its native library will not load (#87, #94).
+                raise RuntimeError(
+                    "The llama.cpp Python bindings (llama-cpp-python) are missing "
+                    f"or broken: {e}. Open Settings > AI Assistant and click Test "
+                    "Connection to install or repair them."
+                ) from e
             self._llm = Llama(
                 model_path=self._model_path,
                 n_ctx=4096,

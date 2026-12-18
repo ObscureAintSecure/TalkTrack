@@ -781,16 +781,22 @@ class SettingsDialog(QDialog):
             self.ai_package_label.setVisible(False)
             return
 
-        from app.utils.package_installer import is_package_installed, get_package_info
-        info = get_package_info(provider)
+        from app.utils import package_installer
+        info = package_installer.get_package_info(provider)
         if info is None:
             self.ai_package_label.setVisible(False)
             return
 
         pip_package, display_name = info
-        if is_package_installed(provider):
+        state, _detail = package_installer.check_package(provider)
+        if state == "ok":
             self.ai_package_label.setText(
                 f'<span style="color: #a6e3a1;">{display_name} is installed.</span>'
+            )
+        elif state == "damaged":
+            self.ai_package_label.setText(
+                f'<span style="color: #f38ba8;">{display_name} is installed but broken. '
+                f'It will be repaired when you test the connection or save.</span>'
             )
         else:
             self.ai_package_label.setText(
@@ -803,21 +809,29 @@ class SettingsDialog(QDialog):
         """Install the required package for a provider. Returns True if ready."""
         if status_label is None:
             status_label = self.ai_package_label
-        from app.utils.package_installer import is_package_installed, get_package_info, install_package
-        if is_package_installed(provider):
+        from app.utils import package_installer
+        state, detail = package_installer.check_package(provider)
+        if state == "ok":
             return True
 
-        info = get_package_info(provider)
+        info = package_installer.get_package_info(provider)
         if info is None:
             return True
 
         pip_package, display_name = info
+        damaged = state == "damaged"
+        if damaged:
+            title = "Repair Required Package"
+            text = (f"The {display_name} package is installed but broken:\n{detail}\n\n"
+                    f"Package: {pip_package}\n\n"
+                    f"Reinstall it now?")
+        else:
+            title = "Install Required Package"
+            text = (f"The {display_name} package is required {purpose}.\n\n"
+                    f"Package: {pip_package}\n\n"
+                    f"Install it now?")
         reply = QMessageBox.question(
-            self,
-            "Install Required Package",
-            f"The {display_name} package is required {purpose}.\n\n"
-            f"Package: {pip_package}\n\n"
-            f"Install it now?",
+            self, title, text,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply != QMessageBox.StandardButton.Yes:
@@ -829,7 +843,9 @@ class SettingsDialog(QDialog):
         status_label.setVisible(True)
         QApplication.processEvents()
 
-        success, output = install_package(pip_package)
+        success, output = package_installer.install_package(
+            pip_package, force_reinstall=damaged
+        )
         if success:
             status_label.setText(
                 f'<span style="color: #a6e3a1;">{display_name} installed successfully.</span>'

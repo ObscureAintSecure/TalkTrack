@@ -21,17 +21,59 @@ PROVIDER_PACKAGES = {
 }
 
 
-def is_package_installed(provider_type: str) -> bool:
-    """Check if the required package for a provider is installed."""
+# The name each package must expose for TalkTrack to use it. A package gutted
+# by an interrupted install can still import, as an empty namespace (#87).
+ENTRY_SYMBOLS = {
+    "claude": "Anthropic",
+    "openai": "OpenAI",
+    "grok": "OpenAI",
+    "gemini": "GenerativeModel",
+    "mistral": "Mistral",
+    "groq": "Groq",
+    "local": "Llama",
+    "openvino": "WhisperPipeline",
+}
+
+
+def check_package(provider_type: str) -> tuple[str, str]:
+    """(state, detail) for a provider's package. Never raises.
+
+    state is "ok", "missing" (not installed: a plain install fixes it) or
+    "damaged" (installed but unusable: needs a forced reinstall). Native
+    packages fail to import with OSError and the like, not only ImportError
+    (#94), so anything but "the package itself is not there" is damage.
+    """
     info = PROVIDER_PACKAGES.get(provider_type)
     if info is None:
-        return True
+        return "ok", ""
     import_name = info[0]
+    root = import_name.split(".")[0]
     try:
-        importlib.import_module(import_name)
-        return True
-    except ImportError:
-        return False
+        module = importlib.import_module(import_name)
+        symbol = ENTRY_SYMBOLS.get(provider_type)
+        if symbol and getattr(module, symbol, None) is None:
+            raise ImportError(f"{import_name} has no {symbol}")
+        return "ok", ""
+    except ModuleNotFoundError as e:
+        if e.name is None or e.name.split(".")[0] == root:
+            return "missing", str(e)
+        detail = str(e)  # one of its dependencies is gone
+    except Exception as e:
+        detail = str(e) or type(e).__name__
+    # Forget the broken module, or a repair would not be seen until restart.
+    for name in [n for n in sys.modules if n == root or n.startswith(root + ".")]:
+        del sys.modules[name]
+    importlib.invalidate_caches()
+    return "damaged", detail
+
+
+def package_state(provider_type: str) -> str:
+    return check_package(provider_type)[0]
+
+
+def is_package_installed(provider_type: str) -> bool:
+    """Whether the provider's package is installed and usable."""
+    return package_state(provider_type) == "ok"
 
 
 def get_package_info(provider_type: str) -> tuple[str, str] | None:
@@ -42,7 +84,7 @@ def get_package_info(provider_type: str) -> tuple[str, str] | None:
     return info[1], info[2]
 
 
-def _install_command(pip_package: str) -> list[str] | None:
+def _install_command(pip_package: str, extra_args=()) -> list[str] | None:
     """Build the install command for the *current* interpreter.
 
     Always targets ``sys.executable`` so optional SDKs land in the active
@@ -54,16 +96,30 @@ def _install_command(pip_package: str) -> list[str] | None:
     interpreter. Returns ``None`` if neither installer is available.
     """
     if importlib.util.find_spec("pip") is not None:
-        return [sys.executable, "-m", "pip", "install", pip_package]
+        return [sys.executable, "-m", "pip", "install", *extra_args, pip_package]
     uv = shutil.which("uv")
     if uv:
-        return [uv, "pip", "install", "--python", sys.executable, pip_package]
+        return [uv, "pip", "install", "--python", sys.executable, *extra_args, pip_package]
     return None
 
 
-def install_package(pip_package: str) -> tuple[bool, str]:
-    """Install a package into the current environment. Returns (success, output)."""
-    cmd = _install_command(pip_package)
+def install_package(pip_package: str, force_reinstall: bool = False) -> tuple[bool, str]:
+    """Install a package into the current environment. Returns (success, output).
+
+    force_reinstall repairs a damaged package: a plain install skips it,
+    because its dist-info still looks intact (#87). Only that package is
+    reinstalled (--no-deps), so shared dependencies such as numpy keep their
+    versions; a plain install then fills in any dependency that is missing.
+    """
+    if force_reinstall:
+        ok, output = _run_install(pip_package, ("--force-reinstall", "--no-deps"))
+        if not ok:
+            return ok, output
+    return _run_install(pip_package)
+
+
+def _run_install(pip_package: str, extra_args=()) -> tuple[bool, str]:
+    cmd = _install_command(pip_package, extra_args)
     if cmd is None:
         return False, (
             "Neither pip nor uv is available to install packages. "
