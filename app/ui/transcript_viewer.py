@@ -29,6 +29,20 @@ _INITIAL_BATCH = 50
 _BATCH_SIZE = 50
 
 
+def next_selection(selected, anchor, index, ctrl=False, shift=False):
+    """Selection after a click on row `index`, as (rows, anchor).
+
+    Ctrl toggles the row, Shift takes the range from the anchor (the last row
+    clicked without Shift), and a plain click clears the selection.
+    """
+    if shift and anchor >= 0:
+        rows = set(range(min(anchor, index), max(anchor, index) + 1))
+        return (selected | rows if ctrl else rows), anchor
+    if ctrl or shift:
+        return selected ^ {index}, index
+    return set(), index
+
+
 class TranscriptViewer(QWidget):
     """Displays transcription results with interactive segments.
 
@@ -65,6 +79,8 @@ class TranscriptViewer(QWidget):
         # True while diarization is still labelling the shown transcript: it
         # sets .speaker on these segments and would undo a reassignment (#162).
         self.speakers_pending = False
+        self._selected = set()      # indices of Ctrl/Shift-selected rows (#167)
+        self._select_anchor = -1
         self._build_queue = []
         self._build_timer = QTimer(self)
         self._build_timer.setSingleShot(True)
@@ -140,7 +156,12 @@ class TranscriptViewer(QWidget):
         )
 
         self._segments_container = QWidget()
-        self._segments_container.setStyleSheet("background-color: #181825;")
+        # Labels paint their own background, so a selected row (#167) is
+        # tinted here; the row itself only draws the outline.
+        self._segments_container.setStyleSheet(
+            "* { background-color: #181825; }"
+            ' SegmentWidget[selected="true"] QLabel { background-color: #2a3147; }'
+        )
         self._segments_layout = QVBoxLayout(self._segments_container)
         self._segments_layout.setContentsMargins(8, 8, 8, 8)
         self._segments_layout.setSpacing(2)
@@ -248,6 +269,8 @@ class TranscriptViewer(QWidget):
         """
         self._transcript = transcript
         self.speakers_pending = False
+        self._selected = set()
+        self._select_anchor = -1
         if speaker_names is not None:
             self._speaker_names = dict(speaker_names)
 
@@ -328,6 +351,7 @@ class TranscriptViewer(QWidget):
         widget.text_reverted.connect(self._on_text_reverted)
         widget.speaker_clicked.connect(self._on_speaker_label_clicked)
         widget.menu_requested.connect(self._add_speaker_menu)
+        widget.row_clicked.connect(self._on_row_clicked)
         self._segment_widgets.append(widget)
         self._segments_layout.addWidget(widget)
 
@@ -395,6 +419,8 @@ class TranscriptViewer(QWidget):
         self._playing_index = -1
         self._transcript = None
         self.speakers_pending = False
+        self._selected = set()
+        self._select_anchor = -1
         self._speaker_colors = {}
         self._speaker_names = {}
         self._audio_path = None
@@ -620,48 +646,84 @@ class TranscriptViewer(QWidget):
 
     # --- Reassigning a line to another speaker (#162) ---
 
+    def _on_row_clicked(self, index, ctrl, shift):
+        selected, self._select_anchor = next_selection(
+            self._selected, self._select_anchor, index, ctrl=ctrl, shift=shift
+        )
+        self._set_selection(selected)
+
+    def _set_selection(self, selected):
+        for i in self._selected ^ selected:
+            if i < len(self._segment_widgets):
+                self._segment_widgets[i].set_selected(i in selected)
+        self._selected = selected
+
+    def _menu_targets(self, index):
+        """Lines a row's context menu acts on: the selection when the row is
+        part of it, otherwise that row alone (and the selection is dropped)."""
+        if index in self._selected:
+            return sorted(self._selected)
+        self._set_selection(set())
+        return [index]
+
     def _add_speaker_menu(self, index, menu):
         """Add "Assign Speaker" to a row's context menu."""
         from app.ui.segment_widget import _display_speaker
 
-        submenu = menu.addMenu("Assign Speaker")
+        targets = self._menu_targets(index)
+        title = "Assign Speaker"
+        if len(targets) > 1:
+            title = f"Assign Speaker ({len(targets)} lines)"
+        submenu = menu.addMenu(title)
         if self.speakers_pending:
             submenu.setTitle("Assign Speaker (after speakers are identified)")
             submenu.setEnabled(False)
             return
-        seg = self._transcript.segments[index]
+        segs = [self._transcript.segments[i] for i in targets]
         for speaker_id in sorted(self._speaker_colors):
             name = _display_speaker(speaker_id, self._speaker_names)
             label = name if name == speaker_id else f"{name} ({speaker_id})"
             action = submenu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(speaker_id == seg.speaker)
+            action.setChecked(all(seg.speaker == speaker_id for seg in segs))
             action.triggered.connect(
-                lambda _checked=False, sid=speaker_id: self._reassign_speaker(index, sid)
+                lambda _checked=False, sid=speaker_id: self._reassign_speakers(targets, sid)
             )
         submenu.addSeparator()
         submenu.addAction("New speaker").triggered.connect(
-            lambda _checked=False: self._assign_new_speaker(index)
+            lambda _checked=False: self._assign_new_speaker(targets)
         )
-        if seg.original_speaker:
-            detected = _display_speaker(seg.original_speaker, self._speaker_names)
-            submenu.addAction(f"Revert to detected speaker ({detected})").triggered.connect(
-                lambda _checked=False: self._reassign_speaker(index, seg.original_speaker)
+        detected = {seg.original_speaker for seg in segs if seg.original_speaker}
+        if detected:
+            label = "Revert to detected speaker"
+            if len(detected) == 1:
+                name = _display_speaker(next(iter(detected)), self._speaker_names)
+                label = f"{label} ({name})"
+            submenu.addAction(label).triggered.connect(
+                lambda _checked=False: self._reassign_speakers(targets, None)
             )
 
-    def _assign_new_speaker(self, index):
-        """Move a line to a speaker diarization did not find."""
+    def _assign_new_speaker(self, indices):
+        """Move lines to a speaker diarization did not find."""
         from app.ui.speaker_name_panel import new_speaker_id
 
         taken = set(self._speaker_names)
         for seg in self._transcript.segments:
             taken.update((seg.speaker, seg.original_speaker))
-        self._reassign_speaker(index, new_speaker_id(taken))
+        self._reassign_speakers(indices, new_speaker_id(taken))
 
-    def _reassign_speaker(self, index, speaker_id):
+    def _reassign_speakers(self, indices, speaker_id):
+        """Move lines to speaker_id, or each back to its detected speaker
+        when speaker_id is None. One refresh and one save for all of them."""
         if self.speakers_pending:
             return
-        if not self._transcript.segments[index].reassign_speaker(speaker_id):
+        changed = False
+        for index in indices:
+            seg = self._transcript.segments[index]
+            target = seg.original_speaker if speaker_id is None else speaker_id
+            if target is not None and seg.reassign_speaker(target):
+                changed = True
+        if not changed:
             return
         self._refresh_speakers()
         self.transcript_changed.emit()

@@ -87,6 +87,15 @@ def _display_speaker(speaker_id, speaker_names):
     return speaker_id
 
 
+def _selection_keys(event):
+    """(Ctrl held, Shift held) for a mouse event."""
+    modifiers = event.modifiers()
+    return (
+        bool(modifiers & Qt.KeyboardModifier.ControlModifier),
+        bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+    )
+
+
 class EditHistory:
     """Undo/redo stack for segment text edits."""
 
@@ -139,6 +148,7 @@ class SegmentWidget(QWidget):
     - Right-click context menu with "Revert to Original"; the owner adds
       its own entries (Assign Speaker) through menu_requested
     - Speaker label click to focus speaker name panel
+    - Ctrl+click / Shift+click to select rows; the owner keeps the selection
     """
 
     play_requested = pyqtSignal(int)       # segment index
@@ -147,6 +157,7 @@ class SegmentWidget(QWidget):
     text_reverted = pyqtSignal(int)        # segment index
     speaker_clicked = pyqtSignal(str)      # speaker ID
     menu_requested = pyqtSignal(int, object)  # segment index, QMenu about to show
+    row_clicked = pyqtSignal(int, bool, bool)  # segment index, Ctrl held, Shift held
 
     def __init__(self, index, segment, speaker_color="#cdd6f4",
                  speaker_name="", parent=None):
@@ -157,6 +168,7 @@ class SegmentWidget(QWidget):
         self._speaker_name = speaker_name
         self._editing = False
         self._playing = False
+        self._selected = False
         self._history = EditHistory(segment.text)
         self._setup_ui()
 
@@ -280,8 +292,46 @@ class SegmentWidget(QWidget):
             self.play_requested.emit(self._index)
 
     def _on_speaker_clicked(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self._segment.speaker:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        keys = _selection_keys(event)
+        if any(keys):
+            # Emitted here, not through mousePressEvent: that one ignores the
+            # event, which sends it to the row a second time.
+            self.row_clicked.emit(self._index, *keys)
+        elif self._segment.speaker:
             self.speaker_clicked.emit(self._segment.speaker)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.row_clicked.emit(self._index, *_selection_keys(event))
+        super().mousePressEvent(event)
+
+    def set_selected(self, selected):
+        """Mark the row as part of the selection."""
+        if selected == self._selected:
+            return
+        self._selected = selected
+        # The owner's stylesheet tints the labels of a [selected] row; a
+        # property change needs a re-polish to take effect.
+        self.setProperty("selected", selected)
+        for label in (self.timestamp_label, self.speaker_label,
+                      self.text_label, self.edit_indicator):
+            label.style().unpolish(label)
+            label.style().polish(label)
+        self.update()
+
+    def paintEvent(self, event):
+        # Not the row's stylesheet: playback, jump and search highlights set
+        # and clear it, which would drop a selection.
+        if self._selected:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QColor("#89b4fa"))
+            painter.setBrush(QColor("#2a3147"))
+            painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 4, 4)
+            painter.end()
+        super().paintEvent(event)
 
     def _on_text_double_clicked(self, event):
         self._start_edit()

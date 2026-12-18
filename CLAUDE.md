@@ -118,6 +118,7 @@ TalkTrack/
     test_speaker_name_suggestions.py  # Speaker name autocomplete: ranking, accent-free matching
     test_segment_widget.py            # SegmentWidget helper tests
     test_speaker_reassign.py          # Per-line speaker reassignment: segment, viewer, MainWindow (#162)
+    test_speaker_bulk_assign.py       # Multi-line selection and bulk speaker assignment (#167)
     test_level_meter.py                # Audio level meter tests
     test_waveform_display.py           # Waveform ring buffer tests
     test_edit_history.py               # Undo/redo history tests
@@ -167,7 +168,7 @@ TalkTrack/
 - **System Status Panel:** startup dependency health check (Help > System Status)
 - **Interactive transcript viewer:** per-segment audio playback, inline text editing, speaker name mapping
 - **Speaker naming:** assign friendly names to diarized speakers, saved per recording; typing suggests the names used in other recordings (any word, ignoring case and accents), so one person keeps one spelling. Each speaker ID is a link: clicking it scrolls the transcript to that speaker's next turn ("3/12"), so someone who barely spoke is easy to find
-- **Per-line speaker fix:** right-click a transcript line > Assign Speaker to move it to another of the recording's speakers (or a new one); the detected speaker is kept as `original_speaker` for Revert. Disabled while pyannote is still labelling the shown transcript
+- **Per-line speaker fix:** right-click a transcript line > Assign Speaker to move it to another of the recording's speakers (or a new one); the detected speaker is kept as `original_speaker` for Revert. Ctrl+click (or Shift+click for a range) selects several lines, and the same menu then assigns them all at once. Disabled while pyannote is still labelling the shown transcript
 - **Voice profiles (opt-in, Settings > Transcription):** names you give diarized speakers build local voice profiles; later recordings auto-fill known voices, flagged "recognized by voice" in the Speakers panel until edited. Manage/delete profiles from Settings
 - **Recording header:** shows loaded recording info (name, date, duration, speakers) with rename
 - Color-coded transcript with speaker labels and timestamps

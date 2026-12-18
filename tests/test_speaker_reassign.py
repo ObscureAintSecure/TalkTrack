@@ -128,7 +128,7 @@ class TestViewerReassign(unittest.TestCase):
     def test_reassigns_refreshes_and_signals(self):
         from app.ui.transcript_viewer import TranscriptViewer
         stub = _viewer_stub(["You", "Remote"])
-        TranscriptViewer._reassign_speaker(stub, 0, "Remote")
+        TranscriptViewer._reassign_speakers(stub, [0], "Remote")
         self.assertEqual(stub._transcript.segments[0].speaker, "Remote")
         stub._refresh_speakers.assert_called_once_with()
         stub.transcript_changed.emit.assert_called_once_with()
@@ -137,7 +137,7 @@ class TestViewerReassign(unittest.TestCase):
     def test_same_speaker_does_nothing(self):
         from app.ui.transcript_viewer import TranscriptViewer
         stub = _viewer_stub(["You", "Remote"])
-        TranscriptViewer._reassign_speaker(stub, 0, "You")
+        TranscriptViewer._reassign_speakers(stub, [0], "You")
         stub._refresh_speakers.assert_not_called()
         stub.transcript_changed.emit.assert_not_called()
 
@@ -146,7 +146,7 @@ class TestViewerReassign(unittest.TestCase):
         from app.ui.transcript_viewer import TranscriptViewer
         stub = _viewer_stub(["You", "Remote"])
         stub.speakers_pending = True
-        TranscriptViewer._reassign_speaker(stub, 0, "Remote")
+        TranscriptViewer._reassign_speakers(stub, [0], "Remote")
         self.assertEqual(stub._transcript.segments[0].speaker, "You")
         stub.transcript_changed.emit.assert_not_called()
 
@@ -155,8 +155,8 @@ class TestViewerReassign(unittest.TestCase):
         stub = _viewer_stub(["SPEAKER_00", "SPEAKER_01"])
         stub._transcript.segments[1].reassign_speaker("SPEAKER_00")  # 01 only as original
         stub._speaker_names = {"SPEAKER_02": "Carol"}                # named, no lines left
-        TranscriptViewer._assign_new_speaker(stub, 0)
-        stub._reassign_speaker.assert_called_once_with(0, "SPEAKER_03")
+        TranscriptViewer._assign_new_speaker(stub, [0])
+        stub._reassign_speakers.assert_called_once_with([0], "SPEAKER_03")
 
 
 class TestViewerRefreshSpeakers(unittest.TestCase):
