@@ -5,6 +5,8 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, pyqtSignal
 
+from app.utils import credentials
+
 
 class SettingsDialog(QDialog):
     """Settings dialog for configuring recording and transcription options."""
@@ -121,6 +123,23 @@ class SettingsDialog(QDialog):
         recording_form.addRow(self.minimize_to_tray_cb)
 
         general_layout.addWidget(recording_group)
+
+        secrets_group = QGroupBox("API keys and tokens")
+        secrets_form = QFormLayout(secrets_group)
+        self.secret_store_combo = QComboBox()
+        self.secret_store_combo.addItem(
+            "Windows Credential Manager", credentials.CREDENTIAL_MANAGER)
+        self.secret_store_combo.addItem(
+            "Settings file (encrypted)", credentials.SETTINGS_FILE)
+        self.secret_store_combo.setToolTip(
+            "Where AI provider API keys and the HuggingFace token are kept.\n"
+            "Credential Manager: outside settings.json, under TalkTrack/...\n"
+            "Settings file: inside settings.json, encrypted for your Windows\n"
+            "account on this PC. Saving moves existing keys to the choice.\n"
+            "Either way, keys must be entered again on another PC."
+        )
+        secrets_form.addRow("Store in:", self.secret_store_combo)
+        general_layout.addWidget(secrets_group)
         general_layout.addStretch()
 
         tabs.addTab(general_tab, "General")
@@ -451,6 +470,11 @@ class SettingsDialog(QDialog):
         if idx >= 0:
             self.mic_count_combo.setCurrentIndex(idx)
 
+        idx = self.secret_store_combo.findData(
+            credentials.normalize_store(self.config.get("general", "secret_store")))
+        if idx >= 0:
+            self.secret_store_combo.setCurrentIndex(idx)
+
         # Hidden devices
         hidden = self.config.get("audio", "hidden_devices") or []
         for pattern in hidden:
@@ -591,6 +615,8 @@ class SettingsDialog(QDialog):
         self.config.set("ai", "auto_summarize", self.auto_summarize_cb.isChecked())
         # Persist all provider settings so switching back restores them
         self.config.set("ai", "provider_settings", self._provider_settings)
+        # Last, so the keys saved above move to the chosen store once.
+        self.config.set("general", "secret_store", self.secret_store_combo.currentData())
 
         self.config.save()
         self.accept()

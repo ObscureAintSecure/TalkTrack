@@ -98,6 +98,7 @@ TalkTrack/
       audio_devices.py                # Device enumeration (sounddevice)
       audio_session_monitor.py        # Per-app audio session enumeration (pycaw)
       config.py                       # JSON config management
+      credentials.py                  # API keys/tokens in Credential Manager or DPAPI-encrypted (#116)
       dependency_checker.py           # System health checks for status panel
       platform_info.py                # Windows version detection
       wav_prune.py                    # Plans/applies removal of WAVs superseded by MP3s
@@ -128,6 +129,8 @@ TalkTrack/
     test_search_index.py               # Transcript search tests
     test_chat.py                       # Chat context builder tests
     test_wav_prune.py                  # WAV-superseded-by-MP3 prune planning tests
+    conftest.py                        # Fake Credential Manager for every test
+    test_credentials.py                # Secret storage: both stores, migration, failed reads (#116)
     test_recorder.py                   # MP3 conversion + WAV replacement tests
     test_meeting_end.py                # Meeting-end detection from microphone use, MainWindow wiring
     test_recordings_salvage.py         # Crash-orphan salvage tests
@@ -275,6 +278,7 @@ TalkTrack/
 - Voice profiles live in ~/.talktrack/voice_profiles.json (contributions per recording + speaker, see transcription-pipeline rules)
 - AI settings: provider (none/claude/openai/grok/gemini/mistral/groq/local), provider_settings (per-provider api_key/model), auto_summarize
 - General settings: min_recording_length, auto_record, silence_auto_stop, silence_duration
+- **Secrets are never plain text in settings.json (#116).** `general.secret_store` picks `credential_manager` (default; entries `TalkTrack/hf_token`, `TalkTrack/ai:<provider>`, file holds `@credential-manager`) or `settings_file` (`dpapi:` blob, readable only by this Windows account on this PC). `Config` keeps the real values in memory, so readers use `config.get` as before; `app/utils/credentials.py` seals them on save and migrates plain text or the other store on load. A secret that cannot be read is written back untouched, never blanked. A new secret key needs an entry in `credentials.secret_paths`
 
 ### Data Files Per Recording
 - summary.md: AI-generated meeting summary

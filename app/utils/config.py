@@ -4,6 +4,7 @@ import logging
 import os
 from pathlib import Path
 
+from app.utils import credentials
 from app.utils.atomic_io import atomic_write_text
 
 
@@ -66,6 +67,9 @@ DEFAULT_CONFIG = {
         "minimize_to_tray": False,
         "show_tray_hint": True,
         "start_menu_offer_done": False,
+        # Where API keys and the HuggingFace token are kept (#116):
+        # "credential_manager" or "settings_file" (encrypted with DPAPI).
+        "secret_store": credentials.DEFAULT_STORE,
     },
     "ui": {
         "theme": "dark",
@@ -81,10 +85,12 @@ class Config:
     def __init__(self):
         self._data = {}
         self._runtime_output_dir = None
+        self._vault = credentials.SecretVault()
         self.load()
 
     def load(self):
         self._data = None
+        migrate = False
         if CONFIG_FILE.exists():
             try:
                 with open(CONFIG_FILE, "r") as f:
@@ -92,6 +98,7 @@ class Config:
                 if not isinstance(saved, dict):
                     raise ValueError("settings root is not an object")
                 self._data = self._deep_merge(DEFAULT_CONFIG, saved)
+                migrate = self._vault.unseal(self._data, self._secret_store())
             except (json.JSONDecodeError, ValueError, OSError):
                 self._backup_corrupt_file()
         if self._data is None:
@@ -105,18 +112,28 @@ class Config:
             )
             self._runtime_output_dir = DEFAULT_CONFIG["output"]["directory"]
             os.makedirs(self._runtime_output_dir, exist_ok=True)
+        if migrate:
+            # A secret was in plain text or in the other store (#116).
+            self.save()
+            self._scrub_backup()
+
+    def _secret_store(self):
+        general = self._data.get("general")
+        return general.get("secret_store") if isinstance(general, dict) else None
 
     def save(self):
         CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        # Secrets go to their store here; the file never gets them (#116).
+        text = json.dumps(self._vault.seal(self._data, self._secret_store()), indent=2)
         try:
-            atomic_write_text(CONFIG_FILE, json.dumps(self._data, indent=2))
+            atomic_write_text(CONFIG_FILE, text)
         except PermissionError:
             logging.getLogger(__name__).warning(
                 "Atomic save failed (file locked?) — falling back to in-place write"
             )
             try:
                 with open(CONFIG_FILE, "w") as f:
-                    json.dump(self._data, f, indent=2)
+                    f.write(text)
             except Exception:
                 logging.getLogger(__name__).exception(
                     "In-place save also failed — settings not persisted"
@@ -127,6 +144,21 @@ class Config:
             backup = CONFIG_FILE.parent / (CONFIG_FILE.name + ".bak")
             os.replace(CONFIG_FILE, backup)
         except OSError:
+            pass
+
+    def _scrub_backup(self):
+        """Blank the secrets in the corrupt-file backup, which is plain text."""
+        backup = CONFIG_FILE.parent / (CONFIG_FILE.name + ".bak")
+        try:
+            text = backup.read_text(encoding="utf-8")
+            scrubbed = text
+            for path in credentials.secret_paths(self._data):
+                value = self.get(*path)
+                if isinstance(value, str) and value:
+                    scrubbed = scrubbed.replace(value, "")
+            if scrubbed != text:
+                atomic_write_text(backup, scrubbed)
+        except (OSError, UnicodeDecodeError):
             pass
 
     def get(self, *keys):
