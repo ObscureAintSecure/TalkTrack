@@ -42,7 +42,8 @@ TalkTrack/
   requirements.txt                     # Dependencies
   app/
     main_window.py                     # Main window + orchestration
-    whats_new.py                       # Numbered notes for the "What's new" dialog (#169)
+    version.py                         # The app version (semver); pyproject.toml and uv.lock must match (#170)
+    whats_new.py                       # Numbered notes for the "What's new" dialog, each with its version (#169)
     audio/
       __init__.py                      # Package init
       segment_player.py               # Audio clip playback for transcript segments

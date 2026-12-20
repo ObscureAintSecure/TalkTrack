@@ -7,6 +7,7 @@ commit. No Qt in this module.
 
 Entry keys:
     id            int, unique, higher is newer
+    version       app version it shipped in (app/version.py at the time)
     title, body   what changed, in a sentence or two
     highlight     optional; only the newest highlighted entry shown stands out
     action        optional "settings:<tab>", with action_label for its button
@@ -21,6 +22,7 @@ STARTUP_CAP = 5
 ENTRIES = [
     {
         "id": 3,
+        "version": "1.1.0",
         "title": "API keys are no longer stored as plain text",
         "body": (
             "Your AI provider keys and HuggingFace token were moved out of "
@@ -34,6 +36,7 @@ ENTRIES = [
     },
     {
         "id": 2,
+        "version": "1.1.0",
         "title": "Fix the speaker on transcript lines",
         "body": (
             "Right-click a line and pick Assign Speaker to move it to someone "
@@ -43,6 +46,7 @@ ENTRIES = [
     },
     {
         "id": 1,
+        "version": "1.1.0",
         "title": "Import audio or video files",
         "body": (
             "File > Import brings in a recording made somewhere else and "
@@ -82,6 +86,18 @@ def split_visible(entries, cap=STARTUP_CAP):
     if cap is None or len(entries) <= cap:
         return list(entries), 0
     return list(entries[:cap]), len(entries) - cap
+
+
+def by_version(entries):
+    """``[(version, entries)]``, keeping the order, neighbours grouped."""
+    groups = []
+    for entry in entries:
+        version = entry.get("version")
+        if groups and groups[-1][0] == version:
+            groups[-1][1].append(entry)
+        else:
+            groups.append((version, [entry]))
+    return groups
 
 
 def highlighted_id(entries):

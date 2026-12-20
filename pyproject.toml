@@ -1,6 +1,6 @@
 [project]
 name = "talktrack"
-version = "0.1.0"
+version = "1.1.0"
 description = "Record, transcribe, and diarize audio from calls (Teams, Zoom, etc.) on Windows."
 requires-python = ">=3.10"
 license = "MIT"

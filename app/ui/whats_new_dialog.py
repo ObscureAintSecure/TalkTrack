@@ -6,7 +6,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from app.whats_new import STARTUP_CAP, highlighted_id, split_visible
+from app.version import __version__
+from app.whats_new import STARTUP_CAP, by_version, highlighted_id, split_visible
 
 
 class WhatsNewDialog(QDialog):
@@ -29,7 +30,7 @@ class WhatsNewDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setSpacing(10)
 
-        heading = QLabel("What's new")
+        heading = QLabel(f"What's new in TalkTrack {__version__}")
         heading.setStyleSheet("font-size: 18px; font-weight: bold; color: #cdd6f4;")
         layout.addWidget(heading)
 
@@ -72,8 +73,15 @@ class WhatsNewDialog(QDialog):
         column = QVBoxLayout(body)
         column.setContentsMargins(0, 0, 6, 0)
         column.setSpacing(8)
-        for entry in shown:
-            column.addWidget(self._entry_frame(entry, entry["id"] == standout))
+        for version, group in by_version(shown):
+            if version:
+                label = QLabel(f"Version {version}")
+                label.setStyleSheet(
+                    "font-size: 11px; font-weight: bold; color: #a6adc8;"
+                    " padding: 4px 2px 0 2px;")
+                column.addWidget(label)
+            for entry in group:
+                column.addWidget(self._entry_frame(entry, entry["id"] == standout))
         if earlier:
             more = QPushButton(
                 f"and {earlier} earlier change{'s' if earlier != 1 else ''}")

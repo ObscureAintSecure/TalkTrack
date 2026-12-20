@@ -36,6 +36,58 @@ class TestShippedEntries(unittest.TestCase):
                 self.assertTrue(entry.get("action_label"))
 
 
+def _version_key(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+class TestVersions(unittest.TestCase):
+    """One app version, and every note says which version it shipped in (#170)."""
+
+    def test_pyproject_and_lock_match_the_app_version(self):
+        import re
+        from pathlib import Path
+        from app.version import __version__
+        root = Path(__file__).resolve().parent.parent
+        pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn(f'\nversion = "{__version__}"\n', pyproject)
+        lock = (root / "uv.lock").read_text(encoding="utf-8")
+        found = re.search(r'name = "talktrack"\r?\nversion = "([^"]+)"', lock)
+        self.assertEqual(found.group(1), __version__)
+
+    def test_about_dialog_shows_the_app_version(self):
+        from app.ui import about_dialog
+        from app.version import __version__
+        self.assertEqual(about_dialog.VERSION, __version__)
+
+    def test_every_entry_has_a_version(self):
+        for entry in ENTRIES:
+            self.assertRegex(entry["version"], r"^\d+\.\d+\.\d+$")
+
+    def test_newest_entry_is_on_the_current_version(self):
+        from app.version import __version__
+        newest = max(ENTRIES, key=lambda e: e["id"])
+        self.assertEqual(newest["version"], __version__)
+
+    def test_a_newer_entry_never_has_an_older_version(self):
+        ordered = sorted(ENTRIES, key=lambda e: e["id"])
+        keys = [_version_key(e["version"]) for e in ordered]
+        self.assertEqual(keys, sorted(keys))
+
+    def test_by_version_groups_neighbours(self):
+        entries = [
+            {"id": 4, "version": "1.2.0"},
+            {"id": 3, "version": "1.1.0"},
+            {"id": 2, "version": "1.1.0"},
+            {"id": 1},
+        ]
+        groups = whats_new.by_version(entries)
+        self.assertEqual([(v, [e["id"] for e in es]) for v, es in groups],
+                         [("1.2.0", [4]), ("1.1.0", [3, 2]), (None, [1])])
+
+    def test_by_version_of_nothing(self):
+        self.assertEqual(whats_new.by_version([]), [])
+
+
 class TestStartupPlan(unittest.TestCase):
     def test_fresh_install_sees_nothing_and_is_caught_up(self):
         self.assertEqual(startup_plan(_entries(1, 2), seen=None, fresh=True), ([], 2))

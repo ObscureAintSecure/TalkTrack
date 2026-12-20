@@ -6,8 +6,10 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout,
 )
 
+from app.version import __version__
+
 BMAC_URL = "https://buymeacoffee.com/obscureaintsecure"
-VERSION = "1.0.0"
+VERSION = __version__
 
 
 class AboutDialog(QDialog):
