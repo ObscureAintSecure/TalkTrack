@@ -70,6 +70,10 @@ DEFAULT_CONFIG = {
         # Where API keys and the HuggingFace token are kept (#116):
         # "credential_manager" or "settings_file" (encrypted with DPAPI).
         "secret_store": credentials.DEFAULT_STORE,
+        # "What's new" dialog (#169): highest note id seen (None = never
+        # recorded), and whether it shows on its own after an update.
+        "whats_new_seen": None,
+        "whats_new_show": True,
     },
     "ui": {
         "theme": "dark",
@@ -89,6 +93,8 @@ class Config:
         self.load()
 
     def load(self):
+        # No settings yet: a new install, not an update (#169).
+        self.fresh_install = not CONFIG_FILE.exists()
         self._data = None
         migrate = False
         if CONFIG_FILE.exists():

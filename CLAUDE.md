@@ -42,6 +42,7 @@ TalkTrack/
   requirements.txt                     # Dependencies
   app/
     main_window.py                     # Main window + orchestration
+    whats_new.py                       # Numbered notes for the "What's new" dialog (#169)
     audio/
       __init__.py                      # Package init
       segment_player.py               # Audio clip playback for transcript segments
@@ -93,6 +94,7 @@ TalkTrack/
       action_items_panel.py            # AI action items display
       chat_panel.py                    # Chat with transcript panel
       about_dialog.py                  # About dialog with donation link
+      whats_new_dialog.py              # What's new after an update (Help > What's New)
       voice_profiles_dialog.py         # List/delete saved voice profiles
     utils/
       audio_devices.py                # Device enumeration (sounddevice)
@@ -131,6 +133,7 @@ TalkTrack/
     test_wav_prune.py                  # WAV-superseded-by-MP3 prune planning tests
     conftest.py                        # Fake Credential Manager for every test
     test_credentials.py                # Secret storage: both stores, migration, failed reads (#116)
+    test_whats_new.py                  # What's new: which notes show, startup order, dialog result (#169)
     test_recorder.py                   # MP3 conversion + WAV replacement tests
     test_meeting_end.py                # Meeting-end detection from microphone use, MainWindow wiring
     test_recordings_salvage.py         # Crash-orphan salvage tests
@@ -197,6 +200,7 @@ TalkTrack/
 - **Multi-select bulk delete:** select multiple recordings and delete at once (Ctrl/Shift+click)
 - **Custom app icon:** Start Menu shortcut (offered on first run) targets the venv interpreter and carries the icon + AppUserModelID for a correct taskbar icon
 - **About dialog:** version info and Buy Me a Coffee donation link
+- **What's new (Help > What's New):** on the first start after an update, lists the notes added to `app/whats_new.py` since the last start (`general.whats_new_seen` holds the highest id seen). Shown after the other startup dialogs, never while recording or hidden to the tray; fresh installs see nothing. `general.whats_new_show` turns the automatic popup off
 - **Meeting-end prompt (Settings > General, on by default):** while recording, watches which meeting apps (Teams, Zoom, Webex, Slack, browsers) hold the microphone; 20 s after they all let go, a stay-on-top dialog asks whether to stop, and stops on its own after 60 s without an answer
 - **Silence auto-stop:** monitors system/app audio (not mic) for sustained silence, auto-stops recording after configurable duration (Settings > General)
 - **Continue from here:** checkbox next to Play All — click any segment to start continuous playback from that point

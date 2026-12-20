@@ -22,10 +22,17 @@ class SettingsDialog(QDialog):
         self._setup_ui()
         self._load_settings()
 
+    def show_tab(self, title):
+        """Bring a tab to the front by its title, ignoring case."""
+        for i in range(self._tabs.count()):
+            if self._tabs.tabText(i).lower() == str(title).lower():
+                self._tabs.setCurrentIndex(i)
+                return
+
     def _setup_ui(self):
         layout = QVBoxLayout(self)
 
-        tabs = QTabWidget()
+        tabs = self._tabs = QTabWidget()
 
         # General Tab
         general_tab = QWidget()
@@ -121,6 +128,12 @@ class SettingsDialog(QDialog):
             "Right-click the tray icon to restore or stop recording."
         )
         recording_form.addRow(self.minimize_to_tray_cb)
+
+        self.whats_new_cb = QCheckBox("Show what's new after an update")
+        self.whats_new_cb.setToolTip(
+            "Help > What's New shows the list at any time."
+        )
+        recording_form.addRow(self.whats_new_cb)
 
         general_layout.addWidget(recording_group)
 
@@ -453,6 +466,7 @@ class SettingsDialog(QDialog):
         self.mic_mute_on_start_cb.setChecked(self.config.get("audio", "mic_mute_on_start"))
         self.follow_windows_mute_cb.setChecked(self.config.get("audio", "follow_windows_mic_mute"))
         self.minimize_to_tray_cb.setChecked(self.config.get("general", "minimize_to_tray"))
+        self.whats_new_cb.setChecked(bool(self.config.get("general", "whats_new_show")))
 
         # Audio
         sr = self.config.get("audio", "sample_rate")
@@ -567,6 +581,7 @@ class SettingsDialog(QDialog):
         self.config.set("audio", "mic_mute_on_start", self.mic_mute_on_start_cb.isChecked())
         self.config.set("audio", "follow_windows_mic_mute", self.follow_windows_mute_cb.isChecked())
         self.config.set("general", "minimize_to_tray", self.minimize_to_tray_cb.isChecked())
+        self.config.set("general", "whats_new_show", self.whats_new_cb.isChecked())
 
         self.config.set("audio", "sample_rate", self.sample_rate_combo.currentData())
         self.config.set("audio", "channels", self.channels_combo.currentData())

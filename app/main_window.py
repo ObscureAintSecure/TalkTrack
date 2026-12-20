@@ -13,9 +13,13 @@ logger = logging.getLogger(__name__)
 # System audio reconnects by itself; only this long without a stream is a loss.
 DEVICE_LOSS_GRACE_SECONDS = 5.0
 
+# Seconds "What's new" waits for the startup health check before showing anyway.
+WHATS_NEW_MAX_WAITS = 30
+
 from PyQt6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QSplitter,
-    QTabWidget, QMenuBar, QStatusBar, QMessageBox, QLabel, QFileDialog
+    QTabWidget, QMenuBar, QStatusBar, QMessageBox, QLabel, QFileDialog,
+    QApplication
 )
 from PyQt6.QtCore import Qt, QTimer, QEvent, QThread, pyqtSignal
 from PyQt6.QtGui import QAction
@@ -48,6 +52,8 @@ from app.ui.tray_icon import TrayIcon
 from app.ui.recording_header import RecordingHeader
 from app.ui.waveform_display import WaveformDisplay
 from app.ui.about_dialog import AboutDialog, BMAC_URL
+from app.ui.whats_new_dialog import WhatsNewDialog
+from app import whats_new
 from app.ui.summary_panel import SummaryPanel
 from app.ui.action_items_panel import ActionItemsPanel
 from app.ui.chat_panel import ChatPanel
@@ -113,6 +119,9 @@ class MainWindow(QMainWindow):
         # until its transcription job takes it (#139).
         self._live_workers = {}
         self._closing = False
+        # What's new waits for the other startup dialogs (#169).
+        self._startup_checks_done = False
+        self._whats_new_waits = 0
         self._loading_message = None  # status text while a recording opens
         self._import_worker = None
         self._import_shown = False  # this batch's first recording was opened
@@ -209,6 +218,10 @@ class MainWindow(QMainWindow):
 
         # Help menu
         help_menu = menubar.addMenu("&Help")
+
+        whats_new_action = QAction("What's &New...", self)
+        whats_new_action.triggered.connect(self._show_whats_new)
+        help_menu.addAction(whats_new_action)
 
         status_action = QAction("&System Status...", self)
         status_action.triggered.connect(self._show_system_status)
@@ -1783,8 +1796,10 @@ class MainWindow(QMainWindow):
     def _quit_from_tray(self):
         self.close()
 
-    def _open_settings(self):
+    def _open_settings(self, tab=None):
         dialog = SettingsDialog(self.config, self)
+        if tab:
+            dialog.show_tab(tab)
         if dialog.exec():
             # Update recordings list with potentially new directory
             self.recordings_list.recordings_dir = Path(self.config.get("output", "directory"))
@@ -1828,10 +1843,67 @@ class MainWindow(QMainWindow):
 
         # One-time offer to add a Start Menu shortcut (correct taskbar icon).
         QTimer.singleShot(1500, self._maybe_offer_start_menu_shortcut)
+        # Last of the startup dialogs: what changed since the last start.
+        QTimer.singleShot(2500, self._maybe_show_whats_new)
 
     def _on_startup_status_ready(self, should_show):
         if should_show:
-            QTimer.singleShot(300, self._show_system_status)
+            QTimer.singleShot(300, self._show_startup_status)
+        else:
+            self._startup_checks_done = True
+
+    def _show_startup_status(self):
+        try:
+            self._show_system_status()
+        finally:
+            self._startup_checks_done = True
+
+    def _maybe_show_whats_new(self):
+        """Show the notes added since the last start, once (#169).
+
+        Runs after the other startup dialogs. During a recording or while
+        hidden to the tray it does nothing and nothing is marked seen, so
+        the notes show on the next start.
+        """
+        if self._closing:
+            return
+        if self.recorder.state != RecordingState.IDLE or self._is_hidden_to_tray():
+            return
+        checks_pending = (not self._startup_checks_done
+                          and self._whats_new_waits < WHATS_NEW_MAX_WAITS)
+        if checks_pending or QApplication.activeModalWidget() is not None:
+            self._whats_new_waits += 1
+            QTimer.singleShot(1000, self._maybe_show_whats_new)
+            return
+        seen = self.config.get("general", "whats_new_seen")
+        entries, new_seen = whats_new.startup_plan(
+            whats_new.ENTRIES, seen,
+            fresh=self.config.fresh_install,
+            enabled=bool(self.config.get("general", "whats_new_show")),
+        )
+        if entries:
+            self._run_whats_new_dialog(entries, startup=True)
+        elif new_seen != seen:
+            self.config.set("general", "whats_new_seen", new_seen)
+
+    def _show_whats_new(self):
+        entries = sorted(whats_new.ENTRIES, key=lambda e: e["id"], reverse=True)
+        self._run_whats_new_dialog(entries, startup=False)
+
+    def _run_whats_new_dialog(self, entries, startup):
+        show = bool(self.config.get("general", "whats_new_show"))
+        dialog = WhatsNewDialog(entries, show_after_updates=show,
+                                startup=startup, parent=self)
+        dialog.exec()
+        if startup:
+            # Seen however it was closed; it must not come back every start.
+            self.config.set("general", "whats_new_seen",
+                            whats_new.latest_id(whats_new.ENTRIES))
+        if dialog.show_after_updates() != show:
+            self.config.set("general", "whats_new_show", dialog.show_after_updates())
+        kind, _, target = (dialog.action or "").partition(":")
+        if kind == "settings":
+            self._open_settings(tab=target)
 
     def _maybe_offer_start_menu_shortcut(self):
         """Offer to add a Start Menu shortcut once, on startup.
