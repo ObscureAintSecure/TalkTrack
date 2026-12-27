@@ -8,38 +8,9 @@ import warnings
 import ctypes
 from pathlib import Path
 
-# Set Windows AppUserModelID so the taskbar shows our icon, not Python's.
-# Must be called before QApplication is created. Uses explicit arg/res types
-# to ensure the wide string is passed correctly.
-try:
-    _SetAppID = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
-    _SetAppID.argtypes = [ctypes.c_wchar_p]
-    _SetAppID.restype = ctypes.HRESULT
-    _SetAppID("TalkTrack.TalkTrack.1")
-except Exception:
-    pass
+from app.utils.bug_report import build_bug_report_url, get_log_file
+from app.utils.bug_report import get_log_tail as get_log_tail
 
-# --- Logging setup (before anything else) ---
-LOG_DIR = Path.home() / ".talktrack"
-LOG_DIR.mkdir(parents=True, exist_ok=True)
-LOG_FILE = LOG_DIR / "talktrack.log"
-
-_log_handlers = [
-    logging.handlers.RotatingFileHandler(
-        LOG_FILE, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
-    ),
-]
-# Under a real console (start_debug.bat runs `python`, not `pythonw`) also
-# log to it — the stderr redirect below would otherwise leave it blank.
-if sys.stderr is not None:
-    _log_handlers.append(logging.StreamHandler(sys.stderr))
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=_log_handlers,
-)
-logger = logging.getLogger("talktrack")
-logger.info("TalkTrack starting — Python %s on %s", sys.version, platform.platform())
 
 # Redirect stderr to log file so uncaught tracebacks are captured
 class _StderrToLog:
@@ -54,84 +25,58 @@ class _StderrToLog:
     def flush(self):
         pass
 
-sys.stderr = _StderrToLog(logger)
 
-# Suppress noisy torchcodec warnings (we use soundfile for audio loading).
-warnings.filterwarnings("ignore", module=r"pyannote\.audio\.core\.io")
-warnings.filterwarnings("ignore", message=".*std\\(\\).*degrees of freedom.*")
-
-# Fix DLL search path for PyTorch before QApplication init.
-try:
-    import torch as _torch
-    _torch_lib = os.path.join(os.path.dirname(_torch.__file__), "lib")
-    if os.path.isdir(_torch_lib):
-        os.add_dll_directory(_torch_lib)
-    del _torch, _torch_lib
-except ImportError:
-    pass
-
-from PyQt6.QtWidgets import QApplication, QMessageBox
-from PyQt6.QtGui import QIcon
-
-
-def get_log_file():
-    """Return the path to the log file."""
-    return LOG_FILE
-
-
-def get_log_tail(lines=30):
-    """Return the last N lines of the log file."""
-    try:
-        text = LOG_FILE.read_text(encoding="utf-8", errors="replace")
-        return "\n".join(text.splitlines()[-lines:])
-    except OSError:
-        return "(could not read log file)"
-
-
-def build_bug_report_url(error_text=""):
-    """Build a GitHub issue URL pre-filled with system info and error details."""
-    import urllib.parse
-
-    body_parts = [
-        "## Description",
-        "(Describe what you were doing when the problem occurred)",
-        "",
-        "## System Info",
-        f"- **OS:** {platform.platform()}",
-        f"- **Python:** {sys.version.split()[0]}",
+def _configure_logging():
+    log_file = get_log_file()
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    handlers = [
+        logging.handlers.RotatingFileHandler(
+            log_file, maxBytes=2 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        ),
     ]
+    # Under a real console (start_debug.bat runs `python`, not `pythonw`) also
+    # log to it — the stderr redirect below would otherwise leave it blank.
+    if sys.stderr is not None:
+        handlers.append(logging.StreamHandler(sys.stderr))
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
+    )
+    logger = logging.getLogger("talktrack")
+    logger.info("TalkTrack starting — Python %s on %s", sys.version, platform.platform())
+    sys.stderr = _StderrToLog(logger)
+    return logger
 
+
+def _bootstrap():
+    """Perform process-wide setup before importing Qt or creating QApplication."""
+    # Set Windows AppUserModelID so the taskbar shows our icon, not Python's.
+    # Must be called before QApplication is created. Uses explicit arg/res types
+    # to ensure the wide string is passed correctly.
+    try:
+        _SetAppID = ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        _SetAppID.argtypes = [ctypes.c_wchar_p]
+        _SetAppID.restype = ctypes.HRESULT
+        _SetAppID("TalkTrack.TalkTrack.1")
+    except Exception:
+        pass
+
+    logger = _configure_logging()
+
+    # Suppress noisy torchcodec warnings (we use soundfile for audio loading).
+    warnings.filterwarnings("ignore", module=r"pyannote\.audio\.core\.io")
+    warnings.filterwarnings("ignore", message=".*std\\(\\).*degrees of freedom.*")
+
+    # Fix DLL search path for PyTorch before QApplication init.
     try:
         import torch
-        body_parts.append(f"- **PyTorch:** {torch.__version__}")
-        body_parts.append(f"- **CUDA available:** {torch.cuda.is_available()}")
+        torch_lib = os.path.join(os.path.dirname(torch.__file__), "lib")
+        if hasattr(os, "add_dll_directory") and os.path.isdir(torch_lib):
+            os.add_dll_directory(torch_lib)
     except ImportError:
-        body_parts.append("- **PyTorch:** not installed")
-
-    if error_text:
-        body_parts.extend([
-            "",
-            "## Error",
-            "```",
-            error_text[-1500:],  # Trim to avoid URL length limits
-            "```",
-        ])
-
-    body_parts.extend([
-        "",
-        "## Recent Log",
-        "```",
-        get_log_tail(15),
-        "```",
-    ])
-
-    body = "\n".join(body_parts)
-    params = urllib.parse.urlencode({
-        "title": "[Bug] ",
-        "body": body,
-        "labels": "bug",
-    })
-    return f"https://github.com/ObscureAintSecure/TalkTrack/issues/new?{params}"
+        pass
+    return logger
 
 
 def _exception_handler(exc_type, exc_value, exc_tb):
@@ -140,10 +85,12 @@ def _exception_handler(exc_type, exc_value, exc_tb):
         sys.exit(0)
 
     error_text = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
-    logger.critical("Uncaught exception:\n%s", error_text)
+    logging.getLogger("talktrack").critical("Uncaught exception:\n%s", error_text)
 
     try:
         import webbrowser
+        from PyQt6.QtWidgets import QMessageBox
+
         msg = QMessageBox()
         msg.setWindowTitle("TalkTrack — Unexpected Error")
         msg.setIcon(QMessageBox.Icon.Critical)
@@ -161,7 +108,7 @@ def _exception_handler(exc_type, exc_value, exc_tb):
         if clicked == report_btn:
             webbrowser.open(build_bug_report_url(error_text))
         elif clicked == open_log_btn:
-            os.startfile(str(LOG_FILE))
+            os.startfile(str(get_log_file()))
     except Exception:
         pass
 
@@ -174,6 +121,9 @@ def load_stylesheet():
 
 
 def main():
+    logger = _bootstrap()
+
+    from PyQt6.QtWidgets import QApplication
     app = QApplication(sys.argv)
     app.setApplicationName("TalkTrack")
     app.setOrganizationName("TalkTrack")

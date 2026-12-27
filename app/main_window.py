@@ -1951,7 +1951,7 @@ class MainWindow(QMainWindow):
 
     def _open_log_file(self):
         import os
-        from main import get_log_file
+        from app.utils.bug_report import get_log_file
         log_path = get_log_file()
         if log_path.exists():
             os.startfile(str(log_path))
@@ -1959,7 +1959,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Log File", "No log file found yet.")
 
     def _report_bug(self):
-        from main import build_bug_report_url
+        from app.utils.bug_report import build_bug_report_url
         webbrowser.open(build_bug_report_url())
 
     def _install_start_menu_shortcut(self):
